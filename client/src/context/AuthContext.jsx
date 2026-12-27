@@ -112,13 +112,11 @@ export const AuthProvider = ({ children }) => {
       if (stored) {
         setUser(JSON.parse(stored));
       } else {
-        // Pre-authenticate as Ramesh Gowda (Citizen) by default so evaluator can test right away
-        setUser(DEFAULT_CITIZEN);
-        localStorage.setItem(STORAGE_KEY_AUTH, JSON.stringify(DEFAULT_CITIZEN));
+        setUser(null);
       }
     } catch (err) {
       console.error("Failed loading session:", err);
-      setUser(DEFAULT_CITIZEN);
+      setUser(null);
     } finally {
       setLoading(false);
     }
@@ -215,22 +213,28 @@ export const AuthProvider = ({ children }) => {
   };
 
   // Register handler
-  const register = async (name, email, password, phone = '') => {
+  const register = async (name, email, password, phone = '', ward = 'Ward 12 - Ashoka Circle & B.H. Road') => {
     if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase.auth.signUp({
         email,
         password,
         options: {
+          emailRedirectTo: typeof window !== 'undefined' ? `${window.location.origin}/login` : undefined,
           data: {
             full_name: name,
             phone: phone,
+            ward_number: ward,
             role: 'citizen'
           }
         }
       });
       if (error) throw error;
       const profile = data?.user && data?.session ? await fetchUserProfile(data.user) : null;
-      return { ...data, profile };
+      return {
+        ...data,
+        profile,
+        emailVerificationRequired: Boolean(data?.user && !data?.session)
+      };
     } else {
       const cleanEmail = email.trim().toLowerCase();
       const safeId = `citizen-${cleanEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
@@ -240,13 +244,27 @@ export const AuthProvider = ({ children }) => {
         email: email.trim(),
         phone: phone.trim(),
         role: 'citizen',
-        ward_number: 'Ward 10, Shivamogga'
+        ward_number: ward || 'Ward 10, Shivamogga'
       };
       saveRegisteredUser(newUser);
       setUser(newUser);
       localStorage.setItem(STORAGE_KEY_AUTH, JSON.stringify(newUser));
-      return { user: newUser };
+      return { user: newUser, emailVerificationRequired: false };
     }
+  };
+
+  // Password reset handler
+  const resetPassword = async (email) => {
+    const cleanEmail = (email || '').trim();
+    if (!cleanEmail) throw new Error('Please enter your email address.');
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: typeof window !== 'undefined' ? `${window.location.origin}/login` : undefined
+      });
+      if (error) throw error;
+      return { sent: true };
+    }
+    throw new Error('Password reset emails require Supabase Cloud Auth to be configured.');
   };
 
   // Logout handler
@@ -287,6 +305,7 @@ export const AuthProvider = ({ children }) => {
         loading,
         login,
         register,
+        resetPassword,
         logout,
         switchRole,
         isAdmin: user?.role === 'admin',

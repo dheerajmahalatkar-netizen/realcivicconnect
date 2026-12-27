@@ -395,16 +395,30 @@ const registerCitizenId = (id) => {
 // ==============================================================================
 // PARENT ISSUES & CITIZEN SUPPORT (ENDORSEMENT) LOGIC
 // ==============================================================================
+export const normalizeParentIssue = (issue) => {
+  if (!issue || typeof issue !== 'object') return issue;
+  const code = issue.issue_number || issue.issue_code || issue.id;
+  const count = issue.supports_count ?? issue.supporters_count ?? 1;
+  return {
+    ...issue,
+    issue_number: code,
+    issue_code: code,
+    supports_count: count,
+    supporters_count: count
+  };
+};
+
 export const getParentIssues = () => {
   try {
     const raw = localStorage.getItem(KEY_PARENT_ISSUES);
     if (!raw) {
-      localStorage.setItem(KEY_PARENT_ISSUES, JSON.stringify(INITIAL_PARENT_ISSUES));
-      return INITIAL_PARENT_ISSUES;
+      const normalized = INITIAL_PARENT_ISSUES.map(normalizeParentIssue);
+      localStorage.setItem(KEY_PARENT_ISSUES, JSON.stringify(normalized));
+      return normalized;
     }
-    return JSON.parse(raw);
+    return JSON.parse(raw).map(normalizeParentIssue);
   } catch (_) {
-    return INITIAL_PARENT_ISSUES;
+    return INITIAL_PARENT_ISSUES.map(normalizeParentIssue);
   }
 };
 
@@ -428,8 +442,21 @@ export const supportParentIssue = (parentIssueId, citizenId) => {
     const supports = rawSupports ? JSON.parse(rawSupports) : [];
 
     const alreadySupported = supports.some(s => s.parent_issue_id === parentIssueId && s.citizen_id === citizenId);
+    const issues = getParentIssues();
+    const target = issues.find(
+      i => i.id === parentIssueId || i.issue_number === parentIssueId || i.issue_code === parentIssueId
+    );
+    const currentCount = target?.supports_count ?? target?.supporters_count ?? 1;
+
     if (alreadySupported) {
-      return { success: false, alreadySupported: true, message: "You have already endorsed this civic issue." };
+      return {
+        success: false,
+        alreadySupported: true,
+        already_supported: true,
+        count: currentCount,
+        supports_count: currentCount,
+        message: "You have already endorsed this civic issue."
+      };
     }
 
     // Add support record
@@ -437,14 +464,20 @@ export const supportParentIssue = (parentIssueId, citizenId) => {
     localStorage.setItem(KEY_ISSUE_SUPPORTS, JSON.stringify(supports));
 
     // Increment count on parent issue
-    const issues = getParentIssues();
-    const target = issues.find(i => i.id === parentIssueId);
+    let nextCount = currentCount + 1;
     if (target) {
-      target.supporters_count = (target.supporters_count || 1) + 1;
+      target.supporters_count = nextCount;
+      target.supports_count = nextCount;
       saveParentIssues(issues);
     }
 
-    return { success: true, count: target?.supporters_count || 1 };
+    return {
+      success: true,
+      alreadySupported: false,
+      already_supported: false,
+      count: nextCount,
+      supports_count: nextCount
+    };
   } catch (err) {
     console.error("Support error:", err);
     return { success: false, message: err.message };
@@ -523,10 +556,10 @@ export const checkDuplicateComplaints = (candidate, excludeId = null) => {
       : null;
     let geoScore = 0;
     if (distMeters !== null) {
-      if (distMeters <= 150) geoScore = 1.0;
-      else if (distMeters <= 400) geoScore = 0.85;
-      else if (distMeters <= 800) geoScore = 0.60;
-      else if (distMeters <= 1500) geoScore = 0.30;
+      if (distMeters <= 200) geoScore = 1.0;
+      else if (distMeters <= 400) geoScore = 0.80;
+      else if (distMeters <= 800) geoScore = 0.55;
+      else if (distMeters <= 1500) geoScore = 0.25;
     }
 
     // 2. Category Match Score
@@ -547,11 +580,11 @@ export const checkDuplicateComplaints = (candidate, excludeId = null) => {
     // Geo: 40%, Category: 25%, Text: 25%, Location: 10%
     const compositeScore = Math.round((geoScore * 0.40 + catScore * 0.25 + textScore * 0.25 + locScore * 0.10) * 100);
 
-    // If similarity >= 55% or (same category and within 250m)
-    if (compositeScore >= 55 || (sameCategory && distMeters !== null && distMeters <= 250)) {
+    // If similarity >= 55% or (same category and within 200m)
+    if (compositeScore >= 55 || (sameCategory && distMeters !== null && distMeters <= 200)) {
       const matchReasons = [];
       if (sameCategory) matchReasons.push(`Identical Category: ${candidate.category}`);
-      if (distMeters !== null && distMeters <= 250) matchReasons.push(`Immediate Vicinity (${distMeters} meters away)`);
+      if (distMeters !== null && distMeters <= 200) matchReasons.push(`Immediate Vicinity (${distMeters} meters away)`);
       else if (distMeters !== null && distMeters <= 800) matchReasons.push(`Nearby Ward Location (${distMeters}m)`);
       if (textScore >= 0.3) matchReasons.push(`Similar Issue Description (${Math.round(textScore * 100)}% keyword match)`);
 
@@ -925,9 +958,9 @@ export const updateComplaintInSupabase = async ({
       await client.from('complaint_status_history').insert([
         {
           complaint_id: complaintId,
-          changed_by: actorId,
+          updated_by: actorId,
           new_status: status,
-          notes: adminRemarks || `Status updated to ${status}`
+          remarks: adminRemarks || `Status updated to ${status}`
         }
       ]);
     } catch {
@@ -1003,4 +1036,365 @@ export const subscribeToComplaintChanges = ({
       // Ignore cleanup errors on unmount
     }
   };
+};
+
+// ==============================================================================
+// FEATURE 1: INTELLIGENT SLA ALERTS & IN-APP NOTIFICATION CENTRE
+// ==============================================================================
+const KEY_LOCAL_NOTIFICATIONS = 'civicconnect_local_notifications_v2';
+
+export const SLA_POLICIES = {
+  'Water Leakage': { slaHours: 12, warningHours: 3 },
+  'Fallen Trees': { slaHours: 12, warningHours: 3 },
+  'Garbage Overflow': { slaHours: 24, warningHours: 6 },
+  'Drainage and Sewage': { slaHours: 24, warningHours: 6 },
+  'Broken Streetlights': { slaHours: 24, warningHours: 6 },
+  'Traffic Signal Problems': { slaHours: 24, warningHours: 6 },
+  'Road Damage': { slaHours: 48, warningHours: 12 },
+  'Broken Public Infrastructure': { slaHours: 48, warningHours: 12 },
+  'Other / Uncertain': { slaHours: 72, warningHours: 12 }
+};
+
+export const getSlaPolicyForCategory = (category) =>
+  SLA_POLICIES[category] || { slaHours: 48, warningHours: 12 };
+
+export const computeSlaDueAt = (category, createdAt) => {
+  const { slaHours } = getSlaPolicyForCategory(category);
+  const startMs = Date.parse(createdAt || '') || Date.now();
+  return new Date(startMs + slaHours * 3600 * 1000).toISOString();
+};
+
+export const getLocalNotifications = () => {
+  try {
+    const raw = localStorage.getItem(KEY_LOCAL_NOTIFICATIONS);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+};
+
+export const saveLocalNotifications = (list) => {
+  try {
+    localStorage.setItem(KEY_LOCAL_NOTIFICATIONS, JSON.stringify((list || []).slice(0, 100)));
+  } catch {
+    // Ignore storage quota errors
+  }
+};
+
+export const createInAppNotification = async ({
+  complaintId = null,
+  complaintNumber = 'CC-SHIV-2026',
+  senderRole = 'system',
+  receiverUserId = null,
+  receiverRole = 'citizen',
+  targetWard = null,
+  targetDepartment = null,
+  title,
+  titleKn = null,
+  message,
+  messageKn = null,
+  routeUrl = '/dashboard',
+  notificationType = 'status_change',
+  escalationLevel = 0,
+  idempotencyKey = null
+}) => {
+  const record = {
+    id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    complaint_id: complaintId,
+    complaint_number: complaintNumber,
+    sender_role: senderRole,
+    receiver_user_id: receiverUserId,
+    receiver_role: receiverRole,
+    target_ward: targetWard,
+    target_department: targetDepartment,
+    title,
+    title_kn: titleKn || title,
+    message,
+    message_kn: messageKn || message,
+    route_url: routeUrl,
+    delivery_status: 'delivered',
+    notification_type: notificationType,
+    is_read: false,
+    read_at: null,
+    escalation_level: escalationLevel,
+    idempotency_key: idempotencyKey,
+    created_at: new Date().toISOString()
+  };
+
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('notification_history')
+        .insert([{
+          complaint_id: complaintId,
+          complaint_number: complaintNumber,
+          sender_role: senderRole,
+          receiver_user_id: receiverUserId,
+          receiver_role: receiverRole,
+          target_ward: targetWard,
+          target_department: targetDepartment,
+          title,
+          title_kn: titleKn,
+          message,
+          message_kn: messageKn,
+          route_url: routeUrl,
+          delivery_status: 'delivered',
+          notification_type: notificationType,
+          escalation_level: escalationLevel,
+          idempotency_key: idempotencyKey
+        }])
+        .select()
+        .single();
+      if (!error && data) return data;
+    } catch {
+      // Fall through to local store if table/column is pending migration
+    }
+  }
+
+  const existing = getLocalNotifications();
+  if (idempotencyKey && existing.some((n) => n.idempotency_key === idempotencyKey)) {
+    return null;
+  }
+  saveLocalNotifications([record, ...existing]);
+  return record;
+};
+
+export const markNotificationAsRead = async (notificationId) => {
+  if (!notificationId) return false;
+  const nowIso = new Date().toISOString();
+
+  if (isSupabaseConfigured && supabase && !String(notificationId).startsWith('notif-')) {
+    try {
+      await supabase
+        .from('notification_history')
+        .update({ is_read: true, read_at: nowIso })
+        .eq('id', notificationId);
+    } catch {
+      // Ignore if column not yet migrated
+    }
+  }
+
+  const existing = getLocalNotifications();
+  const updated = existing.map((n) =>
+    n.id === notificationId ? { ...n, is_read: true, read_at: nowIso } : n
+  );
+  saveLocalNotifications(updated);
+  return true;
+};
+
+export const markAllNotificationsAsRead = async (notificationIds = []) => {
+  const nowIso = new Date().toISOString();
+  const remoteIds = notificationIds.filter((id) => id && !String(id).startsWith('notif-'));
+
+  if (isSupabaseConfigured && supabase && remoteIds.length > 0) {
+    try {
+      await supabase
+        .from('notification_history')
+        .update({ is_read: true, read_at: nowIso })
+        .in('id', remoteIds);
+    } catch {
+      // Ignore
+    }
+  }
+
+  const existing = getLocalNotifications();
+  const idSet = new Set(notificationIds);
+  const updated = existing.map((n) =>
+    idSet.size === 0 || idSet.has(n.id) ? { ...n, is_read: true, read_at: nowIso } : n
+  );
+  saveLocalNotifications(updated);
+  return true;
+};
+
+/**
+ * Evaluates open complaints against SLA policies and emits idempotent warning/overdue alerts.
+ */
+export const evaluateAndDispatchSlaAlerts = async (complaints = []) => {
+  if (isSupabaseConfigured && supabase) {
+    try {
+      await supabase.rpc('check_and_dispatch_sla_alerts');
+      return;
+    } catch {
+      // Fall through to client-side evaluation if RPC not yet deployed
+    }
+  }
+
+  const now = Date.now();
+  const existing = getLocalNotifications();
+  const newAlerts = [];
+
+  for (const c of complaints) {
+    if (!c || c.status === 'Resolved') continue;
+    const dueIso = c.sla_due_at || computeSlaDueAt(c.category, c.created_at);
+    const dueMs = Date.parse(dueIso);
+    if (!dueMs) continue;
+
+    const { warningHours } = getSlaPolicyForCategory(c.category);
+    const warningMs = warningHours * 3600 * 1000;
+    const ref = c.complaint_number || c.id;
+
+    if (now >= dueMs) {
+      const key = `sla_overdue:${c.id || ref}`;
+      if (!existing.some((n) => n.idempotency_key === key)) {
+        newAlerts.push({
+          id: `notif-sla-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          complaint_id: c.id || null,
+          complaint_number: ref,
+          sender_role: 'system',
+          receiver_user_id: null,
+          receiver_role: 'admin',
+          target_ward: parseWardNumber(c.ward_number),
+          target_department: c.department,
+          title: `SLA Overdue Escalation: ${ref}`,
+          title_kn: `SLA ಅವಧಿ ಮೀರಿದೆ: ${ref}`,
+          message: `Complaint ${ref} (${c.category}) exceeded its SLA deadline and is escalated to CDO.`,
+          message_kn: `ದೂರು ${ref} (${c.category}) SLA ಗಡುವನ್ನು ಮೀರಿದೆ. ತಕ್ಷಣ ಕ್ರಮ ಕೈಗೊಳ್ಳಿ.`,
+          route_url: `/admin?ref=${encodeURIComponent(ref)}`,
+          delivery_status: 'delivered',
+          notification_type: 'sla_overdue',
+          is_read: false,
+          escalation_level: 1,
+          idempotency_key: key,
+          created_at: new Date().toISOString()
+        });
+      }
+    } else if (now >= dueMs - warningMs) {
+      const key = `sla_warning:${c.id || ref}`;
+      if (!existing.some((n) => n.idempotency_key === key)) {
+        newAlerts.push({
+          id: `notif-warn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          complaint_id: c.id || null,
+          complaint_number: ref,
+          sender_role: 'system',
+          receiver_user_id: null,
+          receiver_role: 'councillor',
+          target_ward: parseWardNumber(c.ward_number),
+          target_department: c.department,
+          title: `Upcoming SLA Deadline: ${ref}`,
+          title_kn: `SLA ಗಡುವು ಸಮೀಪಿಸುತ್ತಿದೆ: ${ref}`,
+          message: `Complaint ${ref} (${c.category}) is approaching its SLA deadline.`,
+          message_kn: `ದೂರು ${ref} (${c.category}) SLA ಗಡುವು ಶೀಘ್ರದಲ್ಲೇ ಮುಕ್ತಾಯವಾಗಲಿದೆ.`,
+          route_url: `/councillor?ref=${encodeURIComponent(ref)}`,
+          delivery_status: 'delivered',
+          notification_type: 'sla_warning',
+          is_read: false,
+          escalation_level: 0,
+          idempotency_key: key,
+          created_at: new Date().toISOString()
+        });
+      }
+    }
+  }
+
+  if (newAlerts.length > 0) {
+    saveLocalNotifications([...newAlerts, ...existing]);
+  }
+};
+
+// ==============================================================================
+// FEATURE 2: CITIZEN RESOLUTION VERIFICATION WORKFLOW
+// ==============================================================================
+export const verifyComplaintResolution = async ({
+  complaint,
+  action, // 'confirmed' | 'reopened'
+  reason = '',
+  evidenceUrl = null,
+  citizenId
+}) => {
+  if (!complaint) throw new Error('Complaint record is required.');
+  if (!['confirmed', 'reopened'].includes(action)) {
+    throw new Error('Invalid verification action.');
+  }
+  if (complaint.status !== 'Resolved') {
+    throw new Error('Only Resolved complaints can be verified or reopened.');
+  }
+  if (complaint.resolution_status === 'confirmed') {
+    throw new Error('Resolution has already been confirmed.');
+  }
+  const cleanReason = String(reason || '').trim();
+  if (action === 'reopened' && !cleanReason) {
+    throw new Error('Please provide a reason before reopening this complaint.');
+  }
+
+  if (isSupabaseConfigured && supabase && complaint.id && !String(complaint.id).startsWith('cmp-')) {
+    const { data, error } = await supabase.rpc('verify_complaint_resolution', {
+      p_complaint_id: complaint.id,
+      p_action: action,
+      p_reason: cleanReason || null,
+      p_evidence_url: evidenceUrl || null
+    });
+    if (error) {
+      throw new Error(error.message || 'Failed to verify complaint resolution.');
+    }
+    return normalizeComplaintRecord(data);
+  }
+
+  // Local mode verification with strict ownership & transition checks
+  if (citizenId && complaint.citizen_id && complaint.citizen_id !== citizenId) {
+    throw new Error('Unauthorized: only the reporting citizen can verify this resolution.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const updated = {
+    ...complaint,
+    status: action === 'confirmed' ? 'Resolved' : 'In Progress',
+    resolution_status: action,
+    citizen_verified_at: action === 'confirmed' ? nowIso : complaint.citizen_verified_at || null,
+    reopen_count: action === 'reopened' ? (complaint.reopen_count || 0) + 1 : (complaint.reopen_count || 0),
+    reopen_reason: action === 'reopened' ? cleanReason : complaint.reopen_reason || null,
+    reopen_evidence_url: action === 'reopened' && evidenceUrl ? evidenceUrl : complaint.reopen_evidence_url || null,
+    updated_at: nowIso,
+    history: [
+      ...(Array.isArray(complaint.history) ? complaint.history : []),
+      {
+        previous_status: 'Resolved',
+        new_status: action === 'confirmed' ? 'Resolved' : 'In Progress',
+        remarks: action === 'confirmed'
+          ? 'Citizen confirmed satisfactory resolution.'
+          : `Citizen reopened complaint: ${cleanReason}`,
+        updated_at: nowIso
+      }
+    ]
+  };
+
+  // Persist update across local storage citizen buckets
+  const citizenIds = getRegisteredCitizenIds();
+  citizenIds.forEach((id) => {
+    const key = id === RAMESH_GOWDA_ID ? KEY_RAMESH_COMPLAINTS : `civicconnect_user_complaints_${id}`;
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return;
+      const list = JSON.parse(raw);
+      let modified = false;
+      const nextList = list.map((c) => {
+        if (c.id === complaint.id || c.complaint_number === complaint.complaint_number) {
+          modified = true;
+          return updated;
+        }
+        return c;
+      });
+      if (modified) {
+        localStorage.setItem(key, JSON.stringify(nextList));
+      }
+    } catch { /* ignore */ }
+  });
+
+  if (action === 'reopened') {
+    await createInAppNotification({
+      complaintId: complaint.id,
+      complaintNumber: complaint.complaint_number,
+      senderRole: 'citizen',
+      receiverRole: 'admin',
+      targetWard: parseWardNumber(complaint.ward_number),
+      targetDepartment: complaint.department,
+      title: `Complaint Reopened: ${complaint.complaint_number}`,
+      titleKn: `ದೂರು ಮರು-ತೆರೆಯಲಾಗಿದೆ: ${complaint.complaint_number}`,
+      message: `Citizen reopened ${complaint.complaint_number}. Reason: ${cleanReason}`,
+      messageKn: `ನಾಗರಿಕರು ದೂರು ${complaint.complaint_number} ಅನ್ನು ಮರು-ತೆರೆದಿದ್ದಾರೆ. ಕಾರಣ: ${cleanReason}`,
+      routeUrl: `/admin?ref=${encodeURIComponent(complaint.complaint_number)}`,
+      notificationType: 'reopened'
+    });
+  }
+
+  return updated;
 };

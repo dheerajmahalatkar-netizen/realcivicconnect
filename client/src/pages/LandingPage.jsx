@@ -531,15 +531,18 @@ export const LandingPage = () => {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {parentIssues.map((p) => (
+          {parentIssues.map((p) => {
+            const issueRef = p.issue_number || p.issue_code || p.id;
+            const supporters = p.supports_count ?? p.supporters_count ?? 1;
+            return (
             <div 
-              key={p.issue_number}
+              key={issueRef}
               className="bg-white rounded-2xl p-6 border border-gray-200 shadow-sm space-y-4 hover:border-gov-navy/40 transition"
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-xs font-black text-gov-red bg-red-50 px-2 py-0.5 rounded border border-red-200">
-                    {p.issue_number}
+                    {issueRef}
                   </span>
                   <span className="text-[11px] font-bold text-gray-700 bg-gray-100 px-2 py-0.5 rounded">
                     {p.category}
@@ -571,10 +574,10 @@ export const LandingPage = () => {
                 <div className="flex items-center gap-3">
                   <span className="font-semibold text-gov-navy flex items-center gap-1">
                     <ThumbsUp className="w-3 h-3 text-gov-red" />
-                    <span>{p.supports_count || 1} Citizens</span>
+                    <span>{supporters} Citizens</span>
                   </span>
                   <Link
-                    to={`/track?ref=${p.issue_number}`}
+                    to={`/track?ref=${encodeURIComponent(issueRef)}`}
                     className="font-bold text-gov-red hover:underline"
                   >
                     View &rarr;
@@ -582,7 +585,8 @@ export const LandingPage = () => {
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 

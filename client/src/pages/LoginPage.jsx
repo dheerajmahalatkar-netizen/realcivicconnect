@@ -19,8 +19,9 @@ export const LoginPage = () => {
   const [roleMode, setRoleMode] = useState('citizen'); // 'citizen' | 'councillor' | 'admin'
   const [loading, setLoading] = useState(false);
 
-  const { login, switchRole, isSupabaseConnected } = useAuth();
+  const { login, resetPassword, switchRole, isSupabaseConnected } = useAuth();
   const { success, error } = useToast();
+  const [resetSending, setResetSending] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -50,6 +51,22 @@ export const LoginPage = () => {
       error(err.message || "Invalid credentials. Please verify your details.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    if (!email.trim()) {
+      error("Enter your email address first to receive a password reset link.");
+      return;
+    }
+    setResetSending(true);
+    try {
+      await resetPassword(email.trim());
+      success("Password reset link sent! Check your email inbox.");
+    } catch (err) {
+      error(err.message || "Unable to send password reset email.");
+    } finally {
+      setResetSending(false);
     }
   };
 
@@ -171,9 +188,19 @@ export const LoginPage = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                Password
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  Password
+                </label>
+                <button
+                  type="button"
+                  onClick={handleForgotPassword}
+                  disabled={resetSending}
+                  className="text-[11px] font-semibold text-teal-700 hover:underline disabled:opacity-50"
+                >
+                  {resetSending ? 'Sending...' : 'Forgot Password?'}
+                </button>
+              </div>
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                 <input

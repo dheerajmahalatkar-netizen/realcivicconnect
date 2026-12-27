@@ -8,8 +8,10 @@ import {
   isSupabaseConfigured,
   getParentIssues,
   supportParentIssue,
+  verifyComplaintResolution,
   DEPARTMENTS
 } from '../services/supabase';
+import { useToast } from '../context/ToastContext';
 import { generateComplaintPDF } from '../services/pdfGenerator';
 import { 
   Search, 
@@ -36,6 +38,7 @@ export const TrackComplaintPage = () => {
   const initialRef = searchParams.get('ref') || '';
   const { language } = useLanguage();
   const { user } = useAuth();
+  const { success, error: toastError } = useToast();
 
   const [query, setQuery] = useState(initialRef);
   const [complaint, setComplaint] = useState(null);
@@ -43,6 +46,10 @@ export const TrackComplaintPage = () => {
   const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(false);
   const [hasSupported, setHasSupported] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [showReopenForm, setShowReopenForm] = useState(false);
+  const [reopenReason, setReopenReason] = useState('');
+  const [reopenEvidence, setReopenEvidence] = useState(null);
 
   useEffect(() => {
     if (initialRef) {
@@ -52,37 +59,60 @@ export const TrackComplaintPage = () => {
 
   const handleSearch = async (targetRef) => {
     const cleanRef = (targetRef || query).trim().toUpperCase();
-    if (!cleanRef) return;
+    if (!cleanRef || cleanRef === 'UNDEFINED' || cleanRef === 'NULL') {
+      setComplaint(null);
+      setParentIssue(null);
+      setSearched(true);
+      return;
+    }
 
     setLoading(true);
     setSearched(true);
+    setComplaint(null);
     setParentIssue(null);
+    setShowReopenForm(false);
+    setReopenReason('');
 
     try {
       // Check if user entered a Parent Issue reference directly (e.g. CC-ISSUE-1001)
       if (cleanRef.startsWith('CC-ISSUE-')) {
-        const parents = getParentIssues();
-        const foundParent = parents.find(p => p.issue_number === cleanRef);
+        let foundParent = null;
+        if (isSupabaseConfigured && supabase) {
+          const { data: pData } = await supabase
+            .from('parent_issues')
+            .select('*')
+            .eq('issue_code', cleanRef)
+            .maybeSingle();
+          if (pData) foundParent = pData;
+        }
+        if (!foundParent) {
+          const parents = getParentIssues();
+          foundParent = parents.find(
+            p => (p.issue_number || p.issue_code || '').toUpperCase() === cleanRef
+          );
+        }
         if (foundParent) {
-          setParentIssue(foundParent);
-          // Synthesize complaint view from parent issue
+          const issueRef = foundParent.issue_number || foundParent.issue_code;
+          const supporters = foundParent.supports_count ?? foundParent.supporters_count ?? 1;
+          setParentIssue({ ...foundParent, issue_number: issueRef, supports_count: supporters });
           setComplaint({
-            complaint_number: foundParent.issue_number,
+            complaint_number: issueRef,
             title: foundParent.title,
-            description: foundParent.description,
+            description: foundParent.description || foundParent.admin_notes || 'Aggregated community civic issue.',
             category: foundParent.category,
+            department: foundParent.department,
             status: foundParent.status,
             location_name: foundParent.location_name,
             latitude: foundParent.latitude,
             longitude: foundParent.longitude,
             created_at: foundParent.created_at,
-            admin_remarks: "Aggregated parent issue under Shivamogga Municipal Corporation monitoring.",
+            admin_remarks: foundParent.admin_notes || "Aggregated parent issue under Shivamogga Municipal Corporation monitoring.",
             is_parent_issue: true,
-            supports_count: foundParent.supports_count || 1,
+            supports_count: supporters,
             history: [
               {
                 new_status: foundParent.status,
-                remarks: `Parent grievance active. ${foundParent.supports_count || 1} citizens have endorsed this issue.`,
+                remarks: `Parent grievance active. ${supporters} citizens have endorsed this issue.`,
                 updated_at: foundParent.created_at
               }
             ]
@@ -139,12 +169,44 @@ export const TrackComplaintPage = () => {
   const handleEndorseParent = () => {
     if (!parentIssue) return;
     const userId = user?.id || (user?.email ? `citizen-${user.email.replace(/[^a-zA-Z0-9]/g, '_')}` : "demo-citizen-id-1");
-    const res = supportParentIssue(parentIssue.issue_number, userId);
+    const targetId = parentIssue.issue_number || parentIssue.issue_code || parentIssue.id;
+    const res = supportParentIssue(targetId, userId);
     setHasSupported(true);
     setParentIssue(prev => ({
       ...prev,
-      supports_count: res.supports_count
+      supports_count: res.supports_count ?? res.count ?? prev.supports_count
     }));
+  };
+
+  const handleVerificationAction = async (action) => {
+    if (!complaint || verifying) return;
+    if (action === 'reopened' && !reopenReason.trim()) {
+      toastError(language === 'kn' ? 'ದಯವಿಟ್ಟು ಮರು-ತೆರೆಯಲು ಕಾರಣವನ್ನು ನಮೂದಿಸಿ.' : 'Please provide a reason to reopen this complaint.');
+      return;
+    }
+    setVerifying(true);
+    try {
+      const updated = await verifyComplaintResolution({
+        complaint,
+        action,
+        reason: reopenReason,
+        evidenceUrl: reopenEvidence,
+        citizenId: user?.id
+      });
+      setComplaint(prev => ({ ...prev, ...updated }));
+      setShowReopenForm(false);
+      setReopenReason('');
+      setReopenEvidence(null);
+      success(
+        action === 'confirmed'
+          ? (language === 'kn' ? 'ಪರಿಹಾರವನ್ನು ಯಶಸ್ವಿಯಾಗಿ ದೃಢೀಕರಿಸಲಾಗಿದೆ!' : 'Resolution confirmed! Thank you for verifying.')
+          : (language === 'kn' ? 'ದೂರನ್ನು ಮರು-ತೆರೆಯಲಾಗಿದೆ ಮತ್ತು ಅಧಿಕಾರಿಗಳಿಗೆ ತಿಳಿಸಲಾಗಿದೆ.' : 'Complaint reopened and escalated to the municipal officer.')
+      );
+    } catch (err) {
+      toastError(err.message || 'Verification failed.');
+    } finally {
+      setVerifying(false);
+    }
   };
 
   const getStatusBadge = (status) => {
@@ -461,6 +523,106 @@ export const TrackComplaintPage = () => {
               </div>
             </div>
 
+            {/* Citizen Resolution Verification (Feature 2) */}
+            {complaint.status === 'Resolved' && !complaint.is_parent_issue && (
+              <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 sm:p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-extrabold text-emerald-900 uppercase tracking-wider">
+                      {language === 'kn' ? 'ನಾಗರಿಕ ಪರಿಹಾರ ದೃಢೀಕರಣ' : 'Citizen Resolution Verification'}
+                    </h4>
+                    <p className="text-xs text-emerald-800 mt-0.5">
+                      {complaint.resolution_status === 'confirmed'
+                        ? (language === 'kn' ? 'ನಾಗರಿಕರು ಈ ಪರಿಹಾರವನ್ನು ದೃಢೀಕರಿಸಿದ್ದಾರೆ.' : 'Citizen has confirmed that this issue is resolved.')
+                        : (language === 'kn' ? 'ಅಧಿಕಾರಿಗಳು ಈ ದೂರನ್ನು ಪರಿಹರಿಸಿದ್ದಾರೆ. ದಯವಿಟ್ಟು ಪರಿಶೀಲಿಸಿ ದೃಢೀಕರಿಸಿ.' : 'Officer marked this complaint Resolved. Please inspect and confirm or reopen if unresolved.')}
+                    </p>
+                  </div>
+                  <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${
+                    complaint.resolution_status === 'confirmed'
+                      ? 'bg-emerald-600 text-white border-emerald-700'
+                      : 'bg-white text-emerald-900 border-emerald-300'
+                  }`}>
+                    {complaint.resolution_status === 'confirmed'
+                      ? (language === 'kn' ? 'ದೃಢೀಕರಿಸಲಾಗಿದೆ' : 'Citizen Confirmed')
+                      : (language === 'kn' ? 'ದೃಢೀಕರಣ ಬಾಕಿ' : 'Officer Marked Resolved')}
+                  </span>
+                </div>
+
+                {complaint.completion_evidence && (
+                  <div>
+                    <span className="text-[10px] font-bold uppercase text-emerald-800 block mb-1">
+                      {language === 'kn' ? 'ಪರಿಹಾರದ ಪುರಾವೆ' : 'Officer Resolution Evidence'}
+                    </span>
+                    <img
+                      src={complaint.completion_evidence}
+                      alt="Resolution evidence"
+                      className="w-full max-h-48 object-cover rounded-xl border border-emerald-200"
+                    />
+                  </div>
+                )}
+
+                {user && (!complaint.citizen_id || user.id === complaint.citizen_id) && complaint.resolution_status !== 'confirmed' && (
+                  <div className="space-y-3 pt-1">
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={verifying}
+                        onClick={() => handleVerificationAction('confirmed')}
+                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition disabled:opacity-50"
+                      >
+                        {verifying ? 'Saving...' : (language === 'kn' ? 'ಪರಿಹಾರ ದೃಢೀಕರಿಸಿ' : 'Confirm Resolution')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={verifying}
+                        onClick={() => setShowReopenForm(!showReopenForm)}
+                        className="px-4 py-2 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 text-xs font-bold transition disabled:opacity-50"
+                      >
+                        {language === 'kn' ? 'ದೂರು ಮರು-ತೆರೆಯಿರಿ' : 'Reopen Complaint'}
+                      </button>
+                    </div>
+
+                    {showReopenForm && (
+                      <div className="bg-white p-3.5 rounded-xl border border-rose-200 space-y-2.5">
+                        <label className="block text-[11px] font-bold text-gray-800">
+                          {language === 'kn' ? 'ಮರು-ತೆರೆಯಲು ಕಾರಣ (ಕಡ್ಡಾಯ) *' : 'Reason for reopening (required) *'}
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={reopenReason}
+                          onChange={(e) => setReopenReason(e.target.value)}
+                          placeholder={language === 'kn' ? 'ಸಮಸ್ಯೆ ಇನ್ನೂ ಬಗೆಹರಿಯದಿರುವುದನ್ನು ವಿವರಿಸಿ...' : 'Describe why the issue is still unresolved...'}
+                          className="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+                        />
+                        <div className="flex items-center justify-between gap-2">
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (!f) return;
+                              const reader = new FileReader();
+                              reader.onload = (ev) => setReopenEvidence(ev.target.result);
+                              reader.readAsDataURL(f);
+                            }}
+                            className="text-[11px] text-gray-600"
+                          />
+                          <button
+                            type="button"
+                            disabled={verifying || !reopenReason.trim()}
+                            onClick={() => handleVerificationAction('reopened')}
+                            className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50"
+                          >
+                            {language === 'kn' ? 'ಮರು-ತೆರೆಯಲು ಸಲ್ಲಿಸಿ' : 'Submit Reopen'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Audit History Timeline */}
             <div className="pt-4 border-t border-gray-100">
               <h4 className="text-xs font-bold text-gray-700 uppercase tracking-wider mb-3">
@@ -468,7 +630,7 @@ export const TrackComplaintPage = () => {
               </h4>
 
               <div className="space-y-3">
-                {(complaint.history || []).map((h, i) => (
+                {(complaint.history || complaint.complaint_status_history || []).map((h, i) => (
                   <div key={i} className="flex items-start gap-3 text-xs bg-gray-50 p-3 rounded-xl border border-gray-200">
                     <div className="w-2 h-2 rounded-full bg-gov-red mt-1.5"></div>
                     <div className="flex-1">

@@ -187,12 +187,12 @@ export default function CivicAssistant() {
   };
 
   return (
-    <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 flex flex-col items-end font-sans">
+    <div className="fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-50 flex flex-col items-end font-sans">
       {/* Floating Trigger Button */}
       {!isOpen && (
         <button
           onClick={() => setIsOpen(true)}
-          className="group relative flex items-center gap-3 bg-gradient-to-r from-gov-navy to-gov-navyLight text-white px-4 py-3 sm:px-5 sm:py-3.5 rounded-full shadow-2xl hover:shadow-karnataka-red/30 hover:scale-105 active:scale-95 transition-all duration-300 border-2 border-karnataka-gold/80"
+          className="group relative flex items-center gap-2 sm:gap-3 bg-gov-navy text-white px-3 py-2.5 sm:px-4 sm:py-3 rounded-full shadow-lg hover:scale-105 active:scale-95 transition-all duration-200 border border-karnataka-gold/80"
           aria-label="Open Namma Seva AI Assistant"
         >
           {/* Karnataka Pulse Beacon */}
@@ -223,10 +223,10 @@ export default function CivicAssistant() {
       {/* Chat Window */}
       {isOpen && (
         <div 
-          className={`bg-white rounded-3xl shadow-2xl border-2 border-gov-navy/20 flex flex-col overflow-hidden transition-all duration-300 ease-in-out ${
+          className={`bg-white rounded-2xl shadow-2xl border border-gov-navy/20 flex flex-col overflow-hidden transition-all duration-200 ease-in-out ${
             minimized 
-              ? 'w-72 sm:w-80 h-16' 
-              : 'w-[calc(100vw-2rem)] sm:w-[420px] h-[590px] max-h-[85vh]'
+              ? 'w-72 sm:w-80 h-14' 
+              : 'w-[calc(100vw-1.5rem)] sm:w-[390px] h-[520px] max-h-[75vh]'
           }`}
         >
           {/* Header */}
