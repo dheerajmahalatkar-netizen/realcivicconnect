@@ -195,6 +195,7 @@ export const ReportIssuePage = () => {
   const streamRef = useRef(null);
   const pendingPreviewUrlRef = useRef(null);
   const aiAnalyzingRef = useRef(false);
+  const manualSelectionDuringFlightRef = useRef(false);
 
   // Department mapping using actual getDepartmentForCategory helper
   const departmentInfo = category ? getDepartmentForCategory(category) : null;
@@ -414,6 +415,7 @@ export const ReportIssuePage = () => {
     if (!fileToClassify || aiAnalyzingRef.current) return;
 
     aiAnalyzingRef.current = true;
+    manualSelectionDuringFlightRef.current = false;
     setAiAnalyzing(true);
     setAiProcessingStage('uploading');
     setAiResult(null);
@@ -435,11 +437,14 @@ export const ReportIssuePage = () => {
         if (result.uncertain || result.classification_status !== 'confident') {
           setAiAccepted(false);
           info(result.uncertainty_message || LOW_CONFIDENCE_PROMPT);
-        } else {
+        } else if (!manualSelectionDuringFlightRef.current) {
           setCategory(result.predicted_category);
           setAiAccepted(true);
           const displayCat = getCategoryDisplayLabel(result.predicted_category, language);
           success(`AI Detected: ${displayCat} (${result.confidence_percent}% confidence)`);
+        } else {
+          setAiAccepted(false);
+          info(`AI suggested ${getCategoryDisplayLabel(result.predicted_category, language)}, keeping your manually selected category.`);
         }
       } else {
         setAiProcessingStage('unavailable');
@@ -730,6 +735,7 @@ export const ReportIssuePage = () => {
 
   // Category selection / manual correction handler
   const handleManualCategorySelect = (selectedValue) => {
+    manualSelectionDuringFlightRef.current = true;
     setCategory(selectedValue);
     if (aiResult?.success && aiResult.predicted_category && selectedValue !== aiResult.predicted_category) {
       setManualOverrideActive(true);
