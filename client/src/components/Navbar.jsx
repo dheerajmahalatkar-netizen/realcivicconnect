@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import NotificationCentre from './NotificationCentre';
 import {
   Building2,
   Building,
@@ -213,6 +214,7 @@ export const Navbar = () => {
 
           {/* User Auth actions */}
           <div className="hidden md:flex items-center gap-3">
+            {user && <NotificationCentre />}
             {user ? (
               <div className="relative">
                 <button
@@ -292,6 +294,7 @@ export const Navbar = () => {
 
           {/* Mobile menu button */}
           <div className="flex md:hidden items-center gap-2">
+            {user && <NotificationCentre />}
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
               className="p-2 rounded-xl text-gray-700 hover:bg-gray-100"

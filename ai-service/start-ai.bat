@@ -15,12 +15,17 @@ if exist "%CD%\.venv311\Scripts\python.exe" (
 ) else if exist "%CD%\.venv\Scripts\python.exe" (
     set "PYTHON_EXE=%CD%\.venv\Scripts\python.exe"
     if exist "%CD%\.venv\Scripts\activate.bat" call "%CD%\.venv\Scripts\activate.bat"
+) else if exist "%LOCALAPPDATA%\Programs\Python\Python311\python.exe" (
+    set "PYTHON_EXE=%LOCALAPPDATA%\Programs\Python\Python311\python.exe"
 ) else (
     where python >nul 2>&1
     if not errorlevel 1 (
         set "PYTHON_EXE=python"
     )
 )
+
+if exist "%CD%\..\..\.hf-cache" if not defined HF_HOME set "HF_HOME=%CD%\..\..\.hf-cache"
+if exist "%CD%\..\..\.py311-deps" set "PYTHONPATH=%CD%\..\..\.py311-deps;%CD%"
 
 if not defined PYTHON_EXE (
     echo [ERROR] No Python runtime found!
