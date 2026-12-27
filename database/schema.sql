@@ -419,7 +419,7 @@ BEGIN
         ) THEN
             ALTER PUBLICATION supabase_realtime ADD TABLE public.complaints;
         END IF;
-        IF NOT EXISTS (
+        IF to_regclass('public.notification_history') IS NOT NULL AND NOT EXISTS (
             SELECT 1 FROM pg_publication_tables
             WHERE pubname = 'supabase_realtime'
               AND schemaname = 'public'
