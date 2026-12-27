@@ -27,8 +27,17 @@ const isMixedContentBlocked = () => {
 /**
  * Checks whether the FastAPI AI backend and CLIP ViT-B/32 model are online and ready.
  */
+const getEffectiveAiBaseUrl = () => {
+  if (AI_SERVICE_URL) return AI_SERVICE_URL;
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return `${window.location.origin}/api`;
+  }
+  return '';
+};
+
 export const checkAiHealth = async () => {
-  if (!AI_SERVICE_URL) {
+  const baseUrl = getEffectiveAiBaseUrl();
+  if (!baseUrl) {
     return {
       online: false,
       model_loaded: false,
@@ -37,7 +46,7 @@ export const checkAiHealth = async () => {
     };
   }
 
-  if (isMixedContentBlocked()) {
+  if (AI_SERVICE_URL && isMixedContentBlocked()) {
     return {
       online: false,
       model_loaded: false,
@@ -49,7 +58,7 @@ export const checkAiHealth = async () => {
   try {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 20000);
-    const response = await fetch(`${AI_SERVICE_URL}/health`, {
+    const response = await fetch(`${baseUrl}/health`, {
       method: 'GET',
       mode: 'cors',
       signal: controller.signal
@@ -99,7 +108,8 @@ export const checkAiHealth = async () => {
  * Never fabricates or returns random categories on error or offline state.
  */
 export const classifyCivicImage = async (file, { onStageChange } = {}) => {
-  if (!AI_SERVICE_URL) {
+  const baseUrl = getEffectiveAiBaseUrl();
+  if (!baseUrl) {
     onStageChange?.('unavailable');
     return {
       success: false,
@@ -108,7 +118,7 @@ export const classifyCivicImage = async (file, { onStageChange } = {}) => {
     };
   }
 
-  if (isMixedContentBlocked()) {
+  if (AI_SERVICE_URL && isMixedContentBlocked()) {
     onStageChange?.('unavailable');
     return {
       success: false,
@@ -136,7 +146,7 @@ export const classifyCivicImage = async (file, { onStageChange } = {}) => {
     const timeoutId = setTimeout(() => controller.abort(), 45000); // 45s timeout supports cloud cold-starts & CPU CLIP inference
 
     onStageChange?.('analysing');
-    const response = await fetch(`${AI_SERVICE_URL}/classify`, {
+    const response = await fetch(`${baseUrl}/classify`, {
       method: 'POST',
       mode: 'cors',
       body: formData,
