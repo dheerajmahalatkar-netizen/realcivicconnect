@@ -27,43 +27,32 @@ const isMixedContentBlocked = () => {
 /**
  * Checks whether the FastAPI AI backend and CLIP ViT-B/32 model are online and ready.
  */
-const getEffectiveAiBaseUrl = () => {
-  if (AI_SERVICE_URL) return AI_SERVICE_URL;
-  if (typeof window !== 'undefined' && window.location?.origin) {
-    return `${window.location.origin}/api`;
+const getAiProviderBaseUrls = () => {
+  const urls = [];
+  if (AI_SERVICE_URL && !isMixedContentBlocked()) {
+    urls.push(AI_SERVICE_URL);
   }
-  return '';
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    const serverlessBase = `${window.location.origin}/api`;
+    if (!urls.includes(serverlessBase)) {
+      urls.push(serverlessBase);
+    }
+  }
+  return urls;
 };
 
-export const checkAiHealth = async () => {
-  const baseUrl = getEffectiveAiBaseUrl();
-  if (!baseUrl) {
-    return {
-      online: false,
-      model_loaded: false,
-      status: 'unconfigured',
-      error: 'VITE_AI_API_URL is not configured in deployment environment variables.'
-    };
-  }
+const FRIENDLY_OFFLINE_MSG =
+  'Automated image classification is temporarily unavailable. Please select the issue category manually below.';
 
-  if (AI_SERVICE_URL && isMixedContentBlocked()) {
-    return {
-      online: false,
-      model_loaded: false,
-      status: 'error',
-      error: 'VITE_AI_API_URL must use HTTPS when CivicConnect is served over HTTPS.'
-    };
-  }
-
+const probeHealthEndpoint = async (baseUrl) => {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 20000);
     const response = await fetch(`${baseUrl}/health`, {
       method: 'GET',
       mode: 'cors',
       signal: controller.signal
     });
-    clearTimeout(timeoutId);
 
     if (!response.ok) {
       let errMsg = `HTTP ${response.status}`;
@@ -85,45 +74,106 @@ export const checkAiHealth = async () => {
       confidence_threshold: data.confidence_threshold ?? 0.28,
       clip_model: data.clip_model || { loaded, status: loaded ? 'ready' : 'unavailable' },
       authenticity_detector: data.authenticity_detector || { loaded: false, status: 'unavailable' },
-      error: data.error || data.clip_model?.error || (!loaded ? 'CLIP ViT-B/32 model is not ready yet.' : null)
+      error: loaded ? null : (data.error || data.clip_model?.error || FRIENDLY_OFFLINE_MSG)
     };
   } catch (error) {
-    const isNetworkError = error.name === 'TypeError' || /failed to fetch/i.test(error.message || '');
     return {
       online: false,
       model_loaded: false,
       status: 'offline',
       error: error.name === 'AbortError'
-        ? 'Health check timed out while contacting the AI server. Click Retry if it is waking up.'
-        : isNetworkError
-        ? `Failed to fetch — cannot reach AI service at ${AI_SERVICE_URL}.`
+        ? 'AI health check timed out while warming up.'
         : error.message
     };
+  } finally {
+    clearTimeout(timeoutId);
+  }
+};
+
+export const checkAiHealth = async () => {
+  const providers = getAiProviderBaseUrls();
+  if (providers.length === 0) {
+    return {
+      online: false,
+      model_loaded: false,
+      status: 'unconfigured',
+      error: FRIENDLY_OFFLINE_MSG
+    };
+  }
+
+  let lastResult = null;
+  for (const baseUrl of providers) {
+    const res = await probeHealthEndpoint(baseUrl);
+    if (res.online && res.model_loaded) {
+      return res;
+    }
+    console.warn(`AI health probe failed for ${baseUrl}:`, res.error);
+    lastResult = res;
+  }
+
+  return {
+    ...(lastResult || { online: false, model_loaded: false, status: 'offline' }),
+    error: FRIENDLY_OFFLINE_MSG
+  };
+};
+
+const postClassifyToProvider = async (baseUrl, file) => {
+  const formData = new FormData();
+  const safeFilename = file.name || `civic-capture-${Date.now()}.jpg`;
+  formData.append('file', file, safeFilename);
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 35000);
+  try {
+    const response = await fetch(`${baseUrl}/classify`, {
+      method: 'POST',
+      mode: 'cors',
+      body: formData,
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      let detail = `HTTP ${response.status}`;
+      try {
+        const errJson = await response.json();
+        if (errJson.detail) detail = errJson.detail;
+      } catch (_) {}
+      return {
+        ok: false,
+        statusCode: response.status,
+        retryable: response.status === 429 || response.status >= 500,
+        detail
+      };
+    }
+
+    const data = await response.json();
+    return { ok: true, data };
+  } catch (error) {
+    return {
+      ok: false,
+      statusCode: 0,
+      timedOut: error.name === 'AbortError',
+      retryable: true,
+      detail: error.message
+    };
+  } finally {
+    clearTimeout(timeoutId);
   }
 };
 
 /**
- * Classifies an uploaded or camera-captured civic grievance photo by sending it to the FastAPI /classify endpoint.
- * Returns both CLIP civic classification and separate AI-image authenticity estimate.
+ * Classifies an uploaded or camera-captured civic grievance photo.
+ * Supports automatic failover from Provider A (VITE_AI_API_URL) to Provider B (same-origin /api/classify).
  * Never fabricates or returns random categories on error or offline state.
  */
 export const classifyCivicImage = async (file, { onStageChange } = {}) => {
-  const baseUrl = getEffectiveAiBaseUrl();
-  if (!baseUrl) {
+  const providers = getAiProviderBaseUrls();
+  if (providers.length === 0) {
     onStageChange?.('unavailable');
     return {
       success: false,
       offline: true,
-      message: 'AI microservice URL (VITE_AI_API_URL) is not configured. Please select the category manually.'
-    };
-  }
-
-  if (AI_SERVICE_URL && isMixedContentBlocked()) {
-    onStageChange?.('unavailable');
-    return {
-      success: false,
-      offline: false,
-      message: 'Blocked insecure HTTP AI URL on HTTPS site. Update VITE_AI_API_URL to an HTTPS endpoint.'
+      message: FRIENDLY_OFFLINE_MSG
     };
   }
 
@@ -136,39 +186,30 @@ export const classifyCivicImage = async (file, { onStageChange } = {}) => {
     };
   }
 
-  try {
-    onStageChange?.('uploading');
-    const formData = new FormData();
-    const safeFilename = file.name || `civic-capture-${Date.now()}.jpg`;
-    formData.append('file', file, safeFilename);
+  onStageChange?.('uploading');
+  onStageChange?.('analysing');
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 45000); // 45s timeout supports cloud cold-starts & CPU CLIP inference
+  let lastAttempt = null;
+  for (const baseUrl of providers) {
+    let attempt = await postClassifyToProvider(baseUrl, file);
 
-    onStageChange?.('analysing');
-    const response = await fetch(`${baseUrl}/classify`, {
-      method: 'POST',
-      mode: 'cors',
-      body: formData,
-      signal: controller.signal
-    });
+    // Bounded single retry on transient 503 model warm-up
+    if (!attempt.ok && attempt.statusCode === 503 && attempt.retryable) {
+      console.warn(`AI provider ${baseUrl} warming up (503); retrying once...`);
+      await new Promise((r) => setTimeout(r, 1500));
+      attempt = await postClassifyToProvider(baseUrl, file);
+    }
 
-    clearTimeout(timeoutId);
-
-    if (response.ok) {
-      const data = await response.json();
+    if (attempt.ok) {
+      const data = attempt.data;
       const civic = data?.image_analysis?.civic_classification;
       const authenticity = data?.image_analysis?.image_authenticity || data?.authenticity || null;
       const modelInfo = data?.model_information || {};
 
       const predictedCategory = civic?.canonical_category || data?.predicted_category;
       if (!data || !predictedCategory) {
-        onStageChange?.('unavailable');
-        return {
-          success: false,
-          offline: false,
-          message: 'AI service returned an unexpected response format.'
-        };
+        lastAttempt = { ok: false, retryable: true, detail: 'Unexpected AI response format.' };
+        continue;
       }
 
       const rawStatus = civic?.classification_status || data.classification_status || 'confident';
@@ -201,37 +242,33 @@ export const classifyCivicImage = async (file, { onStageChange } = {}) => {
         alternative_categories: civic?.alternative_categories || data.alternative_categories || [],
         authenticity: authenticity
       };
-    } else {
+    }
+
+    console.warn(`AI classification failed on ${baseUrl}:`, attempt.statusCode, attempt.detail);
+    lastAttempt = attempt;
+
+    // Do not fail over on client validation errors (400/413/415)
+    if (attempt.statusCode >= 400 && attempt.statusCode < 500 && attempt.statusCode !== 429) {
       onStageChange?.('unavailable');
-      let errDetail =
-        response.status === 502 || response.status === 503 || response.status === 504
-          ? 'AI classification server is warming up or temporarily unavailable. Please retry in a few seconds or select manually.'
-          : `AI classification failed (HTTP ${response.status}).`;
-      try {
-        const errJson = await response.json();
-        if (errJson.detail) errDetail = errJson.detail;
-      } catch (_) {}
-      console.warn("AI Service response error:", response.status, errDetail);
       return {
         success: false,
-        offline: response.status === 502 || response.status === 503 || response.status === 504,
-        statusCode: response.status,
-        message: errDetail
+        offline: false,
+        statusCode: attempt.statusCode,
+        message: attempt.detail || 'Invalid image file. Please upload a valid JPEG, PNG, or WebP photograph.'
       };
     }
-  } catch (error) {
-    onStageChange?.('unavailable');
-    const isTimeout = error.name === 'AbortError';
-    console.warn("AI Classification request error:", error.message);
-    return {
-      success: false,
-      offline: !isTimeout,
-      timedOut: isTimeout,
-      message: isTimeout
-        ? 'AI image analysis timed out (server may be cold-starting). Please retry or select the category manually.'
-        : `Failed to fetch — AI classification service is unreachable at ${AI_SERVICE_URL}. Please ensure the AI service is running or select the category manually.`
-    };
   }
+
+  onStageChange?.('unavailable');
+  return {
+    success: false,
+    offline: !lastAttempt?.timedOut,
+    timedOut: Boolean(lastAttempt?.timedOut),
+    statusCode: lastAttempt?.statusCode,
+    message: lastAttempt?.timedOut
+      ? 'AI image analysis timed out while warming up. Please retry or select the category manually.'
+      : FRIENDLY_OFFLINE_MSG
+  };
 };
 
 /**
