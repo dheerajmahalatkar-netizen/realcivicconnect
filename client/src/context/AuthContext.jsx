@@ -228,7 +228,12 @@ export const AuthProvider = ({ children }) => {
           }
         }
       });
-      if (error) throw error;
+      if (error) {
+        if (/rate limit/i.test(error.message || '')) {
+          throw new Error('Verification email limit reached (2/hour on default Supabase mailer). Please wait a few minutes, use an existing account, or configure Custom SMTP in Supabase.');
+        }
+        throw error;
+      }
       const profile = data?.user && data?.session ? await fetchUserProfile(data.user) : null;
       return {
         ...data,
@@ -261,7 +266,12 @@ export const AuthProvider = ({ children }) => {
       const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
         redirectTo: typeof window !== 'undefined' ? `${window.location.origin}/login` : undefined
       });
-      if (error) throw error;
+      if (error) {
+        if (/rate limit/i.test(error.message || '')) {
+          throw new Error('Email rate limit reached (2/hour on default Supabase mailer). Please wait a few minutes before requesting another reset email.');
+        }
+        throw error;
+      }
       return { sent: true };
     }
     throw new Error('Password reset emails require Supabase Cloud Auth to be configured.');
