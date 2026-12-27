@@ -54,7 +54,7 @@ export default {
         }
       },
       fontFamily: {
-        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+        sans: ['Inter', 'Noto Sans Kannada', 'system-ui', '-apple-system', 'sans-serif'],
       },
       boxShadow: {
         'subtle': '0 1px 3px 0 rgba(15, 33, 55, 0.05), 0 1px 2px 0 rgba(15, 33, 55, 0.03)',

@@ -318,16 +318,31 @@ function haversineDistance(lat1, lon1, lat2, lon2) {
 /**
  * Identifies the exact municipal ward and representative based on GPS coordinates.
  * Evaluates bounding boxes first, then closest centroid distance.
+ * Returns { out_of_bounds: true } if coordinates are outside Shivamogga city limits.
  */
 export function identifyWardByGPS(latitude, longitude) {
-  if (!latitude || !longitude || isNaN(latitude) || isNaN(longitude)) {
+  if (latitude == null || longitude == null || latitude === '' || longitude === '') {
     return null;
   }
 
   const lat = Number(latitude);
   const lng = Number(longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+    return null;
+  }
 
-  // 1. Check if point is inside any verified bounding box
+  // Shivamogga municipal area envelope check (approx 13.80..14.06 N, 75.45..75.72 E)
+  if (lat < 13.80 || lat > 14.06 || lng < 75.45 || lng > 75.72) {
+    return {
+      out_of_bounds: true,
+      latitude: lat,
+      longitude: lng,
+      match_type: "outside_jurisdiction"
+    };
+  }
+
+  // 1. Check all configured ward bounding boxes; if overlapping, pick the closest center
+  const matchingBounds = [];
   for (const ward of SHIVAMOGGA_WARDS_DATA) {
     if (
       lat >= ward.bounds.minLat &&
@@ -335,15 +350,20 @@ export function identifyWardByGPS(latitude, longitude) {
       lng >= ward.bounds.minLng &&
       lng <= ward.bounds.maxLng
     ) {
-      return {
+      matchingBounds.push({
         ...ward,
+        out_of_bounds: false,
         distance_meters: Math.round(haversineDistance(lat, lng, ward.center.lat, ward.center.lng)),
         match_type: "exact_bounds"
-      };
+      });
     }
   }
+  if (matchingBounds.length > 0) {
+    matchingBounds.sort((a, b) => a.distance_meters - b.distance_meters);
+    return matchingBounds[0];
+  }
 
-  // 2. Fallback to closest ward centroid
+  // 2. Approximate fallback to closest configured ward centroid (disclosed to user)
   let closestWard = SHIVAMOGGA_WARDS_DATA[0];
   let minDistance = Infinity;
 
@@ -357,26 +377,43 @@ export function identifyWardByGPS(latitude, longitude) {
 
   return {
     ...closestWard,
+    out_of_bounds: false,
+    is_approximate: true,
     distance_meters: Math.round(minDistance),
     match_type: "closest_centroid"
   };
 }
 
 /**
- * Returns ward details by ward name or number.
+ * Returns ward details by ward name, number, or councillor name.
+ * Extracts exact ward numbers first so "Ward 12" never falsely matches "Ward 1".
  */
 export function getWardByNameOrNumber(identifier) {
-  if (!identifier) return null;
-  
-  if (typeof identifier === 'number' || !isNaN(Number(identifier))) {
-    const num = Number(identifier);
+  if (identifier === null || identifier === undefined || identifier === '') return null;
+
+  if (typeof identifier === 'number' && Number.isFinite(identifier)) {
+    return SHIVAMOGGA_WARDS_DATA.find(w => w.ward_number === identifier) || null;
+  }
+
+  const raw = String(identifier).trim();
+  if (!raw) return null;
+
+  if (/^\d+$/.test(raw)) {
+    const num = Number(raw);
     return SHIVAMOGGA_WARDS_DATA.find(w => w.ward_number === num) || null;
   }
 
-  const searchStr = String(identifier).toLowerCase();
-  return SHIVAMOGGA_WARDS_DATA.find(w => 
+  const wardNumMatch = raw.match(/\bward\s*#?\s*(\d+)\b/i);
+  if (wardNumMatch) {
+    const parsedNum = Number(wardNumMatch[1]);
+    const exactByNum = SHIVAMOGGA_WARDS_DATA.find(w => w.ward_number === parsedNum);
+    if (exactByNum) return exactByNum;
+  }
+
+  const searchStr = raw.toLowerCase();
+  return SHIVAMOGGA_WARDS_DATA.find(w =>
+    w.ward_name.toLowerCase() === searchStr ||
     w.ward_name.toLowerCase().includes(searchStr) ||
-    searchStr.includes(`ward ${w.ward_number}`) ||
-    w.councillor.name.toLowerCase().includes(searchStr)
+    w.councillor.name.toLowerCase() === searchStr
   ) || null;
 }

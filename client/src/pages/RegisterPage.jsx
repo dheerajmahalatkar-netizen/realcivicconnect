@@ -48,9 +48,14 @@ export const RegisterPage = () => {
 
     setLoading(true);
     try {
-      await register(fullName.trim(), email.trim(), password, phone.trim());
-      success("Registration successful! Welcome to CivicConnect.");
-      navigate('/dashboard');
+      const res = await register(fullName.trim(), email.trim(), password, phone.trim(), ward);
+      if (res?.emailVerificationRequired) {
+        success("Verification link sent! Please check your email and then sign in.");
+        navigate('/login');
+      } else {
+        success("Registration successful! Welcome to CivicConnect.");
+        navigate('/dashboard');
+      }
     } catch (err) {
       console.error("Registration error:", err);
       error(err.message || "Failed to register. Please try again.");

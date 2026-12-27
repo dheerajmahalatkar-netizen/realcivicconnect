@@ -312,20 +312,33 @@ export const CitizenDashboardPage = () => {
 
               {/* Status and Action */}
               <div className="flex md:flex-col items-center md:items-end justify-between md:justify-center gap-2 pt-2 md:pt-0 border-t md:border-t-0 border-gray-100 shrink-0">
-                <span className={`text-xs font-bold px-3 py-1 rounded-full ${cmp.status === 'Resolved'
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : cmp.status === 'In Progress'
-                      ? 'bg-blue-100 text-gov-navy'
-                      : 'bg-amber-100 text-amber-800'
-                  }`}>
-                  {cmp.status}
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className={`text-xs font-bold px-3 py-1 rounded-full ${cmp.status === 'Resolved'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : cmp.status === 'In Progress'
+                        ? 'bg-blue-100 text-gov-navy'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}>
+                    {cmp.status}
+                  </span>
+                  {cmp.status === 'Resolved' && (
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                      cmp.resolution_status === 'confirmed'
+                        ? 'bg-emerald-600 text-white border-emerald-700'
+                        : 'bg-amber-50 text-amber-900 border-amber-300'
+                    }`}>
+                      {cmp.resolution_status === 'confirmed'
+                        ? (language === 'kn' ? 'ದೃಢೀಕರಿಸಲಾಗಿದೆ' : 'Verified')
+                        : (language === 'kn' ? 'ಪರಿಶೀಲಿಸಿ' : 'Verify Resolution')}
+                    </span>
+                  )}
+                </div>
 
                 <Link
                   to={`/track?ref=${encodeURIComponent(cmp.complaint_number)}`}
                   className="text-xs font-bold text-gov-red hover:underline flex items-center gap-1 mt-1"
                 >
-                  <span>Track Live</span>
+                  <span>{cmp.status === 'Resolved' && cmp.resolution_status !== 'confirmed' ? (language === 'kn' ? 'ಪರಿಶೀಲಿಸಿ & ದೃಢೀಕರಿಸಿ' : 'Verify / Track') : 'Track Live'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </Link>
               </div>
@@ -351,21 +364,24 @@ export const CitizenDashboardPage = () => {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-          {parentIssues.slice(0, 2).map((p) => (
-            <div key={p.issue_number} className="bg-white p-3.5 rounded-xl border border-blue-100 text-xs space-y-1">
+          {parentIssues.slice(0, 2).map((p) => {
+            const issueRef = p.issue_number || p.issue_code || p.id;
+            return (
+            <div key={issueRef} className="bg-white p-3.5 rounded-xl border border-blue-100 text-xs space-y-1">
               <div className="flex items-center justify-between">
-                <span className="font-mono font-bold text-gov-red">{p.issue_number}</span>
+                <span className="font-mono font-bold text-gov-red">{issueRef}</span>
                 <span className="text-[10px] font-semibold text-gray-500">{p.status}</span>
               </div>
               <p className="font-bold text-gray-900 truncate">{p.title}</p>
               <div className="flex items-center justify-between text-gray-500 text-[11px] pt-1">
                 <span>{p.location_name}</span>
-                <Link to={`/track?ref=${p.issue_number}`} className="text-gov-red font-bold hover:underline">
+                <Link to={`/track?ref=${encodeURIComponent(issueRef)}`} className="text-gov-red font-bold hover:underline">
                   Support &rarr;
                 </Link>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>
