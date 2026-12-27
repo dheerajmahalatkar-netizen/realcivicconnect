@@ -412,3 +412,19 @@ BEGIN
     RETURN v_comp;
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
+
+-- Ensure anon/authenticated roles have explicit schema, table, sequence & RPC grants (RLS remains strictly ON)
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.profiles TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.complaints TO authenticated;
+GRANT SELECT ON public.parent_issues TO anon, authenticated;
+GRANT SELECT, INSERT ON public.issue_supports TO authenticated;
+GRANT SELECT, INSERT ON public.complaint_status_history TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.device_tokens TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.notification_history TO authenticated;
+GRANT SELECT ON public.sla_policies TO anon, authenticated;
+GRANT SELECT ON public.resolution_verifications TO authenticated;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated;
+GRANT EXECUTE ON FUNCTION public.track_complaint_by_reference(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.verify_complaint_resolution(UUID, TEXT, TEXT, TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.check_and_dispatch_sla_alerts() TO authenticated;
