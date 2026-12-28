@@ -849,14 +849,30 @@ export const ReportIssuePage = () => {
             });
 
           if (uploadError) {
-            console.error('Supabase Storage upload error:', uploadError);
-            throw new Error(`Photo upload failed: ${uploadError.message}`);
+            console.warn('Supabase Storage upload error (using inline compressed fallback):', uploadError.message);
+            // Graceful fallback: downscale & compress image so complaint submission still succeeds
+            if (imagePreview && imagePreview.length < 350000) {
+              finalImageUrl = imagePreview;
+            } else {
+              try {
+                const bmp = await createImageBitmap(imageFile);
+                const scale = Math.min(1, 640 / Math.max(bmp.width, bmp.height));
+                const cvs = document.createElement('canvas');
+                cvs.width = Math.max(1, Math.round(bmp.width * scale));
+                cvs.height = Math.max(1, Math.round(bmp.height * scale));
+                cvs.getContext('2d').drawImage(bmp, 0, 0, cvs.width, cvs.height);
+                bmp.close?.();
+                finalImageUrl = cvs.toDataURL('image/jpeg', 0.72);
+              } catch {
+                finalImageUrl = imagePreview || null;
+              }
+            }
+          } else {
+            const { data: publicUrlData } = supabase.storage
+              .from('complaint-images')
+              .getPublicUrl(fileName);
+            finalImageUrl = publicUrlData.publicUrl;
           }
-
-          const { data: publicUrlData } = supabase.storage
-            .from('complaint-images')
-            .getPublicUrl(fileName);
-          finalImageUrl = publicUrlData.publicUrl;
         }
 
         const resolvedWardNumber = parseWardNumber(detectedWardInfo?.ward_number ?? selectedWard) ?? 12;
