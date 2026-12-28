@@ -3,7 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { Bell, Check, CheckCheck, AlertTriangle, Clock, ShieldAlert, Info } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { useToast } from '../context/ToastContext';
 import {
+  supabase,
   isSupabaseConfigured,
   fetchNotificationsFromSupabase,
   getLocalNotifications,
@@ -19,6 +21,7 @@ import {
 export default function NotificationCentre() {
   const { user } = useAuth();
   const { language } = useLanguage();
+  const { info } = useToast();
   const navigate = useNavigate();
 
   const [open, setOpen] = useState(false);
@@ -87,8 +90,37 @@ export default function NotificationCentre() {
   useEffect(() => {
     loadNotifications();
     const interval = setInterval(loadNotifications, 60000);
-    return () => clearInterval(interval);
-  }, [loadNotifications]);
+
+    let channel = null;
+    if (isSupabaseConfigured && supabase && user?.id) {
+      channel = supabase
+        .channel(`notif-live-${user.id}-${Date.now()}`)
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'notification_history' },
+          (payload) => {
+            const incoming = payload?.new;
+            if (!incoming) return;
+            const relevant = filterForRecipient([incoming]);
+            if (relevant.length > 0) {
+              setNotifications((prev) => [incoming, ...prev.filter((p) => p.id !== incoming.id)].slice(0, 30));
+              const toastTitle = language === 'kn' && incoming.title_kn ? incoming.title_kn : incoming.title;
+              info(toastTitle);
+            }
+          }
+        )
+        .subscribe();
+    }
+
+    return () => {
+      clearInterval(interval);
+      if (channel) {
+        try {
+          supabase.removeChannel(channel);
+        } catch { /* ignore */ }
+      }
+    };
+  }, [loadNotifications, user?.id, filterForRecipient, language, info]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
