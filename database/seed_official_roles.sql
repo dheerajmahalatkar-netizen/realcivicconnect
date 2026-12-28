@@ -4,13 +4,13 @@
 -- Keeps self-signup locked to 'citizen' while promoting verified officials.
 -- ==============================================================================
 
--- Example 1: Promote a registered Ward 12 Councillor
+-- Ward 12 Councillor
 UPDATE public.profiles
 SET role = 'councillor',
     ward_number = '12'
-WHERE LOWER(email) = LOWER('councillor.ward12@shivamoggacity.gov.in');
+WHERE LOWER(email) = LOWER('abhishekpatilpolicepatil678@gmail.com');
 
--- Example 2: Promote a registered Concerned Department Officer (CDO / Admin)
+-- Concerned Department Officer (CDO / Admin)
 UPDATE public.profiles
 SET role = 'admin'
-WHERE LOWER(email) = LOWER('cdo@shivamoggacity.gov.in');
+WHERE LOWER(email) = LOWER('pradhyumnsu@gmail.com');
