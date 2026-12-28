@@ -43,8 +43,12 @@ export const LoginPage = () => {
     setLoading(true);
     try {
       const authResult = await login(email, password, roleMode);
-      const actualRole = authResult?.profile?.role || authResult?.user?.role || roleMode;
-      success(`Welcome to CivicConnect!`);
+      const actualRole = authResult?.profile?.role || authResult?.user?.role || 'citizen';
+      if (roleMode !== 'citizen' && actualRole !== roleMode && !(roleMode === 'councillor' && actualRole === 'representative')) {
+        error(`Signed in, but your account role is "${actualRole}" (not "${roleMode}"). Ask an administrator to update your role in Supabase profiles.`);
+      } else {
+        success(`Welcome to CivicConnect!`);
+      }
       navigate(resolveDestination(actualRole), { replace: true });
     } catch (err) {
       console.error("Login failed:", err);

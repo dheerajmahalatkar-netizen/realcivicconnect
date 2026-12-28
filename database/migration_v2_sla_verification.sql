@@ -428,3 +428,27 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated;
 GRANT EXECUTE ON FUNCTION public.track_complaint_by_reference(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.verify_complaint_resolution(UUID, TEXT, TEXT, TEXT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.check_and_dispatch_sla_alerts() TO authenticated;
+
+-- ------------------------------------------------------------------------------
+-- 4. SUPABASE STORAGE RLS POLICIES FOR complaint-images BUCKET
+-- ------------------------------------------------------------------------------
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('complaint-images', 'complaint-images', true)
+ON CONFLICT (id) DO UPDATE SET public = true;
+
+DROP POLICY IF EXISTS "Public read complaint-images" ON storage.objects;
+CREATE POLICY "Public read complaint-images"
+ON storage.objects FOR SELECT
+USING (bucket_id = 'complaint-images');
+
+DROP POLICY IF EXISTS "Authenticated upload complaint-images" ON storage.objects;
+CREATE POLICY "Authenticated upload complaint-images"
+ON storage.objects FOR INSERT
+TO authenticated
+WITH CHECK (bucket_id = 'complaint-images');
+
+DROP POLICY IF EXISTS "Authenticated delete own complaint-images" ON storage.objects;
+CREATE POLICY "Authenticated delete own complaint-images"
+ON storage.objects FOR DELETE
+TO authenticated
+USING (bucket_id = 'complaint-images' AND auth.uid() = owner);
