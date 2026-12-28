@@ -1017,17 +1017,23 @@ export const subscribeToComplaintChanges = ({
     return () => { };
   }
 
-  const uniqueName = `${channelName}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  const channel = client
-    .channel(uniqueName)
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'complaints' },
-      (payload) => {
-        onChange(payload);
-      }
-    )
-    .subscribe();
+  const uniqueName = `${channelName}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  let channel = null;
+  try {
+    channel = client
+      .channel(uniqueName)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'complaints' },
+        (payload) => {
+          onChange(payload);
+        }
+      )
+      .subscribe();
+  } catch (err) {
+    console.warn('Realtime complaint subscription skipped:', err?.message || err);
+    return () => { };
+  }
 
   return () => {
     try {

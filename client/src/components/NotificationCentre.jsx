@@ -87,29 +87,41 @@ export default function NotificationCentre() {
     }
   }, [user, filterForRecipient]);
 
+  const filterRef = useRef(filterForRecipient);
+  const languageRef = useRef(language);
+  const infoRef = useRef(info);
+  filterRef.current = filterForRecipient;
+  languageRef.current = language;
+  infoRef.current = info;
+
   useEffect(() => {
     loadNotifications();
     const interval = setInterval(loadNotifications, 60000);
 
     let channel = null;
-    if (isSupabaseConfigured && supabase && user?.id) {
-      channel = supabase
-        .channel(`notif-live-${user.id}-${Date.now()}`)
-        .on(
-          'postgres_changes',
-          { event: 'INSERT', schema: 'public', table: 'notification_history' },
-          (payload) => {
-            const incoming = payload?.new;
-            if (!incoming) return;
-            const relevant = filterForRecipient([incoming]);
-            if (relevant.length > 0) {
-              setNotifications((prev) => [incoming, ...prev.filter((p) => p.id !== incoming.id)].slice(0, 30));
-              const toastTitle = language === 'kn' && incoming.title_kn ? incoming.title_kn : incoming.title;
-              info(toastTitle);
+    if (isSupabaseConfigured && supabase && user?.id && typeof supabase.channel === 'function') {
+      try {
+        const uniqueName = `notif-live-${user.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        channel = supabase
+          .channel(uniqueName)
+          .on(
+            'postgres_changes',
+            { event: 'INSERT', schema: 'public', table: 'notification_history' },
+            (payload) => {
+              const incoming = payload?.new;
+              if (!incoming) return;
+              const relevant = filterRef.current([incoming]);
+              if (relevant.length > 0) {
+                setNotifications((prev) => [incoming, ...prev.filter((p) => p.id !== incoming.id)].slice(0, 30));
+                const toastTitle = languageRef.current === 'kn' && incoming.title_kn ? incoming.title_kn : incoming.title;
+                infoRef.current(toastTitle);
+              }
             }
-          }
-        )
-        .subscribe();
+          )
+          .subscribe();
+      } catch (rtErr) {
+        console.warn('NotificationCentre realtime subscription skipped:', rtErr?.message || rtErr);
+      }
     }
 
     return () => {
@@ -120,7 +132,7 @@ export default function NotificationCentre() {
         } catch { /* ignore */ }
       }
     };
-  }, [loadNotifications, user?.id, filterForRecipient, language, info]);
+  }, [loadNotifications, user?.id]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
