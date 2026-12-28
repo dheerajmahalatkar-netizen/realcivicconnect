@@ -167,6 +167,14 @@ export const LoginPage = () => {
             </button>
           </div>
 
+          {isSupabaseConnected && roleMode !== 'citizen' && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-[11px] text-amber-900">
+              {roleMode === 'councillor'
+                ? 'Sign in with your Ward Councillor account (requires role = "councillor" in Supabase profiles).'
+                : 'Sign in with your Concerned Department Officer (CDO) account (requires role = "admin" in Supabase profiles).'}
+            </div>
+          )}
+
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">

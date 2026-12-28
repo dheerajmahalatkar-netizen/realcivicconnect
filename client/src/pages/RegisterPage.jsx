@@ -19,7 +19,8 @@ export const RegisterPage = () => {
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [ward, setWard] = useState('Ward 12, Vinobha Nagar');
+  const [ward, setWard] = useState('Ward 12 - Ashoka Circle & B.H. Road');
+  const [requestedRole, setRequestedRole] = useState('citizen');
   const [loading, setLoading] = useState(false);
 
   const { register } = useAuth();
@@ -49,7 +50,14 @@ export const RegisterPage = () => {
     setLoading(true);
     try {
       const res = await register(fullName.trim(), email.trim(), password, phone.trim(), ward);
-      if (res?.emailVerificationRequired) {
+      if (requestedRole !== 'citizen') {
+        success(
+          res?.emailVerificationRequired
+            ? `Account created & verification email sent! After verifying, an administrator must approve your ${requestedRole === 'admin' ? 'CDO Officer' : 'Ward Councillor'} role in Supabase profiles.`
+            : `Account created as Citizen. Ask an administrator to assign your ${requestedRole === 'admin' ? 'CDO Officer' : 'Ward Councillor'} role in Supabase profiles.`
+        );
+        navigate('/login');
+      } else if (res?.emailVerificationRequired) {
         success("Verification link sent! Please check your email and then sign in.");
         navigate('/login');
       } else {
@@ -154,6 +162,41 @@ export const RegisterPage = () => {
                   required
                 />
               </div>
+            </div>
+
+            {/* Account Type */}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                Account Type
+              </label>
+              <div className="grid grid-cols-3 p-1 bg-slate-100 rounded-xl text-xs font-bold text-slate-600">
+                <button
+                  type="button"
+                  onClick={() => setRequestedRole('citizen')}
+                  className={`py-2 rounded-lg transition ${requestedRole === 'citizen' ? 'bg-white text-[#142B4A] shadow-sm' : 'hover:text-slate-900'}`}
+                >
+                  Citizen
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRequestedRole('councillor')}
+                  className={`py-2 rounded-lg transition ${requestedRole === 'councillor' ? 'bg-amber-500 text-white shadow-sm' : 'hover:text-slate-900'}`}
+                >
+                  Councillor
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRequestedRole('admin')}
+                  className={`py-2 rounded-lg transition ${requestedRole === 'admin' ? 'bg-[#142B4A] text-white shadow-sm' : 'hover:text-slate-900'}`}
+                >
+                  CDO Officer
+                </button>
+              </div>
+              {requestedRole !== 'citizen' && (
+                <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-1.5">
+                  Official roles require administrator approval in Supabase before Councillor/CDO console access is granted.
+                </p>
+              )}
             </div>
 
             {/* Confirm Password */}
