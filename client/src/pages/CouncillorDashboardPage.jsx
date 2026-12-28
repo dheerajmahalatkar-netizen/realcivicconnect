@@ -10,6 +10,7 @@ import {
   updateComplaintInSupabase,
   fetchNotificationsFromSupabase,
   subscribeToComplaintChanges,
+  createInAppNotification,
   getAllComplaintsForAdmin,
   updateComplaintStatusAdmin,
   DEPARTMENTS
@@ -84,7 +85,13 @@ export const CouncillorDashboardPage = () => {
     const unsubRealtime = isSupabaseConfigured
       ? subscribeToComplaintChanges({
         channelName: `councillor-ward-${councillorWardNum}`,
-        onChange: () => {
+        onChange: (payload) => {
+          if (payload?.eventType === 'INSERT' && payload?.new) {
+            const incomingWard = parseWardNumber(payload.new.ward_number);
+            if (incomingWard === null || incomingWard === councillorWardNum) {
+              info(`New Ward ${councillorWardNum} Complaint: ${payload.new.complaint_number} (${payload.new.category})`);
+            }
+          }
           fetchWardComplaints({ silent: true });
         }
       })
@@ -210,6 +217,39 @@ export const CouncillorDashboardPage = () => {
 
       // Identify corresponding department
       const dept = DEPARTMENTS.find(d => d.category === selectedComplaint.category) || DEPARTMENTS[0];
+
+      // 3-Way Interactive Notifications: notify Citizen + CDO
+      await Promise.allSettled([
+        createInAppNotification({
+          complaintId: selectedComplaint.id,
+          complaintNumber: selectedComplaint.complaint_number,
+          senderRole: 'councillor',
+          receiverUserId: selectedComplaint.citizen_id || null,
+          receiverRole: 'citizen',
+          targetWard: councillorWardNum,
+          targetDepartment: dept.name,
+          title: `Ward ${councillorWardNum} Update: ${selectedComplaint.complaint_number}`,
+          titleKn: `ವಾರ್ಡ್ ${councillorWardNum} ನವೀಕರಣ: ${selectedComplaint.complaint_number}`,
+          message: `Status updated to ${finalStatus}. ${remarksText}`,
+          messageKn: `ಸ್ಥಿತಿ ${finalStatus} ಗೆ ನವೀಕರಿಸಲಾಗಿದೆ. ${remarksText}`,
+          routeUrl: `/track?ref=${encodeURIComponent(selectedComplaint.complaint_number)}`,
+          notificationType: finalStatus === 'Resolved' ? 'resolution' : 'status_change'
+        }),
+        createInAppNotification({
+          complaintId: selectedComplaint.id,
+          complaintNumber: selectedComplaint.complaint_number,
+          senderRole: 'councillor',
+          receiverRole: 'admin',
+          targetWard: councillorWardNum,
+          targetDepartment: dept.name,
+          title: `Councillor Action (${finalStatus}): ${selectedComplaint.complaint_number}`,
+          titleKn: `ಕೌನ್ಸಿಲರ್ ಕ್ರಮ (${finalStatus}): ${selectedComplaint.complaint_number}`,
+          message: `Ward ${councillorWardNum} Councillor updated ${selectedComplaint.complaint_number}: ${remarksText}`,
+          messageKn: `ವಾರ್ಡ್ ${councillorWardNum} ಕೌನ್ಸಿಲರ್ ದೂರು ${selectedComplaint.complaint_number} ನವೀಕರಿಸಿದ್ದಾರೆ.`,
+          routeUrl: `/admin?ref=${encodeURIComponent(selectedComplaint.complaint_number)}`,
+          notificationType: 'assignment'
+        })
+      ]);
 
       // Send real-time FCM push notification to assigned CDO Officer
       if (forwardToCdo || finalStatus === 'In Progress') {

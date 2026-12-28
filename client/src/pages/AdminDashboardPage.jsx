@@ -14,7 +14,9 @@ import {
   dedupeComplaints,
   fetchComplaintsFromSupabase,
   updateComplaintInSupabase,
-  subscribeToComplaintChanges
+  subscribeToComplaintChanges,
+  createInAppNotification,
+  parseWardNumber
 } from '../services/supabase';
 import { generateComplaintPDF } from '../services/pdfGenerator';
 import {
@@ -86,7 +88,12 @@ export const AdminDashboardPage = () => {
     const unsubRealtime = isSupabaseConfigured
       ? subscribeToComplaintChanges({
         channelName: 'cdo-admin-desk',
-        onChange: () => {
+        onChange: (payload) => {
+          if (payload?.eventType === 'INSERT' && payload?.new) {
+            info(`New Grievance Received: ${payload.new.complaint_number} (${payload.new.category})`);
+          } else if (payload?.eventType === 'UPDATE' && payload?.new) {
+            info(`Complaint Updated: ${payload.new.complaint_number} → ${payload.new.status}`);
+          }
           fetchAllData({ silent: true });
         }
       })
@@ -187,6 +194,40 @@ export const AdminDashboardPage = () => {
         setComplaints(dedupeComplaints(getAllComplaintsForAdmin()));
         success(`Ticket ${selectedComplaint.complaint_number} updated to ${newStatus}!`);
       }
+
+      // 3-Way Interactive Notifications: notify Citizen + Ward Councillor
+      const targetWard = parseWardNumber(selectedComplaint.ward_number);
+      await Promise.allSettled([
+        createInAppNotification({
+          complaintId: selectedComplaint.id,
+          complaintNumber: selectedComplaint.complaint_number,
+          senderRole: 'admin',
+          receiverUserId: selectedComplaint.citizen_id || null,
+          receiverRole: 'citizen',
+          targetWard,
+          targetDepartment: selectedComplaint.department,
+          title: `CDO Update (${newStatus}): ${selectedComplaint.complaint_number}`,
+          titleKn: `ಸಿಡಿಒ ನವೀಕರಣ (${newStatus}): ${selectedComplaint.complaint_number}`,
+          message: adminRemarks.trim() || `Your complaint status is now ${newStatus}.`,
+          messageKn: adminRemarks.trim() || `ನಿಮ್ಮ ದೂರಿನ ಸ್ಥಿತಿ ಈಗ ${newStatus} ಆಗಿದೆ.`,
+          routeUrl: `/track?ref=${encodeURIComponent(selectedComplaint.complaint_number)}`,
+          notificationType: newStatus === 'Resolved' ? 'resolution' : 'status_change'
+        }),
+        createInAppNotification({
+          complaintId: selectedComplaint.id,
+          complaintNumber: selectedComplaint.complaint_number,
+          senderRole: 'admin',
+          receiverRole: 'councillor',
+          targetWard,
+          targetDepartment: selectedComplaint.department,
+          title: `CDO Action (${newStatus}): ${selectedComplaint.complaint_number}`,
+          titleKn: `ಸಿಡಿಒ ಕ್ರಮ (${newStatus}): ${selectedComplaint.complaint_number}`,
+          message: `CDO updated Ward ${targetWard || ''} complaint ${selectedComplaint.complaint_number} to ${newStatus}.`,
+          messageKn: `ಸಿಡಿಒ ಅಧಿಕಾರಿಗಳು ದೂರು ${selectedComplaint.complaint_number} ಅನ್ನು ${newStatus} ಗೆ ನವೀಕರಿಸಿದ್ದಾರೆ.`,
+          routeUrl: `/councillor?ref=${encodeURIComponent(selectedComplaint.complaint_number)}`,
+          notificationType: newStatus === 'Resolved' ? 'resolution' : 'status_change'
+        })
+      ]);
 
       // Refresh current selection
       setSelectedComplaint(prev => ({

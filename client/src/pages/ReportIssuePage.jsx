@@ -11,7 +11,8 @@ import {
   saveComplaintForCitizen,
   checkDuplicateComplaints,
   supportParentIssue,
-  getDepartmentForCategory
+  getDepartmentForCategory,
+  createInAppNotification
 } from '../services/supabase';
 import { identifyWardByGPS, getWardByNameOrNumber } from '../services/wardData';
 import { generateComplaintPDF } from '../services/pdfGenerator';
@@ -965,6 +966,54 @@ export const ReportIssuePage = () => {
           ward_number: detectedWardInfo?.ward_number || 12
         }, detectedWardInfo, departmentInfo);
 
+        // 3-Way Interactive Notifications: Citizen + Ward Councillor + CDO
+        const deptName = departmentInfo?.name || 'Shivamogga City Municipal Corporation';
+        await Promise.allSettled([
+          createInAppNotification({
+            complaintId: data?.id || null,
+            complaintNumber: generatedRef,
+            senderRole: 'system',
+            receiverUserId: authenticatedUserId,
+            receiverRole: 'citizen',
+            targetWard: resolvedWardNumber,
+            targetDepartment: deptName,
+            title: `Complaint Registered: ${generatedRef}`,
+            titleKn: `ದೂರು ದಾಖಲಾಗಿದೆ: ${generatedRef}`,
+            message: `Your ${category} complaint has been routed to Ward ${resolvedWardNumber} Councillor & ${deptName}.`,
+            messageKn: `ನಿಮ್ಮ ${category} ದೂರು ವಾರ್ಡ್ ${resolvedWardNumber} ಕೌನ್ಸಿಲರ್ ಹಾಗೂ ${deptName} ಗೆ ರವಾನಿಸಲಾಗಿದೆ.`,
+            routeUrl: `/track?ref=${encodeURIComponent(generatedRef)}`,
+            notificationType: 'acknowledgement'
+          }),
+          createInAppNotification({
+            complaintId: data?.id || null,
+            complaintNumber: generatedRef,
+            senderRole: 'citizen',
+            receiverRole: 'councillor',
+            targetWard: resolvedWardNumber,
+            targetDepartment: deptName,
+            title: `New Ward ${resolvedWardNumber} Complaint: ${generatedRef}`,
+            titleKn: `ವಾರ್ಡ್ ${resolvedWardNumber} ಹೊಸ ದೂರು: ${generatedRef}`,
+            message: `${category} reported at ${locationName.trim()} (${title.trim()}).`,
+            messageKn: `${locationName.trim()} ನಲ್ಲಿ ${category} ದೂರು ದಾಖಲಾಗಿದೆ (${title.trim()}).`,
+            routeUrl: `/councillor?ref=${encodeURIComponent(generatedRef)}`,
+            notificationType: 'assignment'
+          }),
+          createInAppNotification({
+            complaintId: data?.id || null,
+            complaintNumber: generatedRef,
+            senderRole: 'citizen',
+            receiverRole: 'admin',
+            targetWard: resolvedWardNumber,
+            targetDepartment: deptName,
+            title: `New CDO Grievance: ${generatedRef}`,
+            titleKn: `ಹೊಸ ಸಿಡಿಒ ದೂರು: ${generatedRef}`,
+            message: `Ward ${resolvedWardNumber} • ${category}: ${title.trim()}`,
+            messageKn: `ವಾರ್ಡ್ ${resolvedWardNumber} • ${category}: ${title.trim()}`,
+            routeUrl: `/admin?ref=${encodeURIComponent(generatedRef)}`,
+            notificationType: 'assignment'
+          })
+        ]);
+
         success("Grievance and evidence saved to Shivamogga Municipal Portal!");
       } else {
         // 2. Local Resilient Store
@@ -1016,6 +1065,55 @@ export const ReportIssuePage = () => {
 
         dispatchCouncillorNotification(newComplaint, detectedWardInfo, departmentInfo);
         dispatchCitizenToCouncillorPush(newComplaint, detectedWardInfo, departmentInfo);
+
+        // 3-Way Interactive Local Notifications: Citizen + Councillor + CDO
+        const localWardNum = detectedWardInfo?.ward_number || 12;
+        const localDeptName = departmentInfo?.name || 'Shivamogga City Municipal Corporation';
+        await Promise.allSettled([
+          createInAppNotification({
+            complaintId: newComplaint.id,
+            complaintNumber: generatedRef,
+            senderRole: 'system',
+            receiverUserId: safeCitizenId,
+            receiverRole: 'citizen',
+            targetWard: localWardNum,
+            targetDepartment: localDeptName,
+            title: `Complaint Registered: ${generatedRef}`,
+            titleKn: `ದೂರು ದಾಖಲಾಗಿದೆ: ${generatedRef}`,
+            message: `Your ${category} complaint has been routed to Ward ${localWardNum} Councillor & ${localDeptName}.`,
+            messageKn: `ನಿಮ್ಮ ${category} ದೂರು ವಾರ್ಡ್ ${localWardNum} ಕೌನ್ಸಿಲರ್ ಹಾಗೂ ${localDeptName} ಗೆ ರವಾನಿಸಲಾಗಿದೆ.`,
+            routeUrl: `/track?ref=${encodeURIComponent(generatedRef)}`,
+            notificationType: 'acknowledgement'
+          }),
+          createInAppNotification({
+            complaintId: newComplaint.id,
+            complaintNumber: generatedRef,
+            senderRole: 'citizen',
+            receiverRole: 'councillor',
+            targetWard: localWardNum,
+            targetDepartment: localDeptName,
+            title: `New Ward ${localWardNum} Complaint: ${generatedRef}`,
+            titleKn: `ವಾರ್ಡ್ ${localWardNum} ಹೊಸ ದೂರು: ${generatedRef}`,
+            message: `${category} reported at ${locationName.trim()} (${title.trim()}).`,
+            messageKn: `${locationName.trim()} ನಲ್ಲಿ ${category} ದೂರು ದಾಖಲಾಗಿದೆ (${title.trim()}).`,
+            routeUrl: `/councillor?ref=${encodeURIComponent(generatedRef)}`,
+            notificationType: 'assignment'
+          }),
+          createInAppNotification({
+            complaintId: newComplaint.id,
+            complaintNumber: generatedRef,
+            senderRole: 'citizen',
+            receiverRole: 'admin',
+            targetWard: localWardNum,
+            targetDepartment: localDeptName,
+            title: `New CDO Grievance: ${generatedRef}`,
+            titleKn: `ಹೊಸ ಸಿಡಿಒ ದೂರು: ${generatedRef}`,
+            message: `Ward ${localWardNum} • ${category}: ${title.trim()}`,
+            messageKn: `ವಾರ್ಡ್ ${localWardNum} • ${category}: ${title.trim()}`,
+            routeUrl: `/admin?ref=${encodeURIComponent(generatedRef)}`,
+            notificationType: 'assignment'
+          })
+        ]);
 
         success(`Grievance registered with Reference ID: ${generatedRef}`);
       }
