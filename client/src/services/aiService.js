@@ -1,4 +1,4 @@
-import { classifyImageInBrowser, isBrowserClipSupported } from './browserClipClassifier.js';
+import { classifyImageInBrowser, isBrowserClipSupported, preloadBrowserClip } from './browserClipClassifier.js';
 
 /**
  * CivicConnect AI Service Integration
@@ -92,6 +92,8 @@ const probeHealthEndpoint = async (baseUrl) => {
   }
 };
 
+let knownServerProviderReady = null; // null = unknown, true = server ready, false = skip straight to browser CLIP
+
 export const checkAiHealth = async () => {
   const providers = getAiProviderBaseUrls();
 
@@ -99,13 +101,17 @@ export const checkAiHealth = async () => {
   for (const baseUrl of providers) {
     const res = await probeHealthEndpoint(baseUrl);
     if (res.online && res.model_loaded) {
+      knownServerProviderReady = true;
       return res;
     }
     console.warn(`AI health probe failed for ${baseUrl}:`, res.error);
     lastResult = res;
   }
 
+  knownServerProviderReady = false;
+
   if (isBrowserClipSupported()) {
+    preloadBrowserClip();
     return {
       online: true,
       model_loaded: true,
@@ -202,72 +208,74 @@ export const classifyCivicImage = async (file, { onStageChange } = {}) => {
   onStageChange?.('analysing');
 
   let lastAttempt = null;
-  for (const baseUrl of providers) {
-    let attempt = await postClassifyToProvider(baseUrl, file);
+  if (knownServerProviderReady !== false) {
+    for (const baseUrl of providers) {
+      let attempt = await postClassifyToProvider(baseUrl, file);
 
-    // Bounded single retry on transient 503 model warm-up
-    if (!attempt.ok && attempt.statusCode === 503 && attempt.retryable) {
-      console.warn(`AI provider ${baseUrl} warming up (503); retrying once...`);
-      await new Promise((r) => setTimeout(r, 1500));
-      attempt = await postClassifyToProvider(baseUrl, file);
-    }
-
-    if (attempt.ok) {
-      const data = attempt.data;
-      const civic = data?.image_analysis?.civic_classification;
-      const authenticity = data?.image_analysis?.image_authenticity || data?.authenticity || null;
-      const modelInfo = data?.model_information || {};
-
-      const predictedCategory = civic?.canonical_category || data?.predicted_category;
-      if (!data || !predictedCategory) {
-        lastAttempt = { ok: false, retryable: true, detail: 'Unexpected AI response format.' };
-        continue;
+      // Bounded single retry on transient 503 model warm-up
+      if (!attempt.ok && attempt.statusCode === 503 && attempt.retryable) {
+        console.warn(`AI provider ${baseUrl} warming up (503); retrying once...`);
+        await new Promise((r) => setTimeout(r, 1500));
+        attempt = await postClassifyToProvider(baseUrl, file);
       }
 
-      const rawStatus = civic?.classification_status || data.classification_status || 'confident';
-      const isUncertain = Boolean(
-        civic?.uncertain ?? data.uncertain ?? (rawStatus !== 'confident' && rawStatus !== 'success')
-      );
+      if (attempt.ok) {
+        const data = attempt.data;
+        const civic = data?.image_analysis?.civic_classification;
+        const authenticity = data?.image_analysis?.image_authenticity || data?.authenticity || null;
+        const modelInfo = data?.model_information || {};
 
-      onStageChange?.('completed');
-      return {
-        success: true,
-        predicted_category: predictedCategory,
-        category_slug: civic?.predicted_category || data.category_slug || null,
-        category_label: civic?.category_label || data.category_label || predictedCategory,
-        confidence: typeof (civic?.confidence ?? data.confidence) === 'number'
-          ? (civic?.confidence ?? data.confidence)
-          : 0,
-        confidence_percent: typeof (civic?.confidence_percent ?? data.confidence_percent) === 'number'
-          ? (civic?.confidence_percent ?? data.confidence_percent)
-          : Math.round(((civic?.confidence ?? data.confidence) || 0) * 100),
-        classification_status: rawStatus,
-        uncertain: isUncertain,
-        uncertainty_message:
-          civic?.uncertainty_message ||
-          data.uncertainty_message ||
-          (isUncertain ? 'AI could not confidently identify this issue. Please select the category manually.' : null),
-        inference_ms: modelInfo.total_inference_ms ?? data.inference_ms ?? null,
-        model: modelInfo.classification_model || data.model || 'CLIP ViT-B/32',
-        authenticity_model: modelInfo.authenticity_model || authenticity?.model_name || null,
-        all_scores: civic?.all_scores || data.all_scores || {},
-        alternative_categories: civic?.alternative_categories || data.alternative_categories || [],
-        authenticity: authenticity
-      };
-    }
+        const predictedCategory = civic?.canonical_category || data?.predicted_category;
+        if (!data || !predictedCategory) {
+          lastAttempt = { ok: false, retryable: true, detail: 'Unexpected AI response format.' };
+          continue;
+        }
 
-    console.warn(`AI classification failed on ${baseUrl}:`, attempt.statusCode, attempt.detail);
-    lastAttempt = attempt;
+        const rawStatus = civic?.classification_status || data.classification_status || 'confident';
+        const isUncertain = Boolean(
+          civic?.uncertain ?? data.uncertain ?? (rawStatus !== 'confident' && rawStatus !== 'success')
+        );
 
-    // Do not fail over on client validation errors (400/413/415)
-    if (attempt.statusCode >= 400 && attempt.statusCode < 500 && attempt.statusCode !== 429) {
-      onStageChange?.('unavailable');
-      return {
-        success: false,
-        offline: false,
-        statusCode: attempt.statusCode,
-        message: attempt.detail || 'Invalid image file. Please upload a valid JPEG, PNG, or WebP photograph.'
-      };
+        onStageChange?.('completed');
+        return {
+          success: true,
+          predicted_category: predictedCategory,
+          category_slug: civic?.predicted_category || data.category_slug || null,
+          category_label: civic?.category_label || data.category_label || predictedCategory,
+          confidence: typeof (civic?.confidence ?? data.confidence) === 'number'
+            ? (civic?.confidence ?? data.confidence)
+            : 0,
+          confidence_percent: typeof (civic?.confidence_percent ?? data.confidence_percent) === 'number'
+            ? (civic?.confidence_percent ?? data.confidence_percent)
+            : Math.round(((civic?.confidence ?? data.confidence) || 0) * 100),
+          classification_status: rawStatus,
+          uncertain: isUncertain,
+          uncertainty_message:
+            civic?.uncertainty_message ||
+            data.uncertainty_message ||
+            (isUncertain ? 'AI could not confidently identify this issue. Please select the category manually.' : null),
+          inference_ms: modelInfo.total_inference_ms ?? data.inference_ms ?? null,
+          model: modelInfo.classification_model || data.model || 'CLIP ViT-B/32',
+          authenticity_model: modelInfo.authenticity_model || authenticity?.model_name || null,
+          all_scores: civic?.all_scores || data.all_scores || {},
+          alternative_categories: civic?.alternative_categories || data.alternative_categories || [],
+          authenticity: authenticity
+        };
+      }
+
+      console.warn(`AI classification failed on ${baseUrl}:`, attempt.statusCode, attempt.detail);
+      lastAttempt = attempt;
+
+      // Do not fail over on client validation errors (400/413/415)
+      if (attempt.statusCode >= 400 && attempt.statusCode < 500 && attempt.statusCode !== 429) {
+        onStageChange?.('unavailable');
+        return {
+          success: false,
+          offline: false,
+          statusCode: attempt.statusCode,
+          message: attempt.detail || 'Invalid image file. Please upload a valid JPEG, PNG, or WebP photograph.'
+        };
+      }
     }
   }
 

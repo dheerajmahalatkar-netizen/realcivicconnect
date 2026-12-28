@@ -71,6 +71,27 @@ let cachedPipelinePromise = null;
 export const isBrowserClipSupported = () =>
   typeof window !== 'undefined' && typeof WebAssembly === 'object' && typeof URL?.createObjectURL === 'function';
 
+async function downscaleImageForClip(file, maxDim = 384) {
+  if (typeof document === 'undefined' || typeof createImageBitmap !== 'function') {
+    return URL.createObjectURL(file);
+  }
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close?.();
+    return canvas.toDataURL('image/jpeg', 0.85);
+  } catch {
+    return URL.createObjectURL(file);
+  }
+}
+
 async function getClipPipeline() {
   if (!cachedPipelinePromise) {
     cachedPipelinePromise = (async () => {
@@ -79,7 +100,9 @@ async function getClipPipeline() {
         env.allowLocalModels = false;
         env.useBrowserCache = true;
       }
-      return await pipeline('zero-shot-image-classification', CLIP_MODEL_ID);
+      return await pipeline('zero-shot-image-classification', CLIP_MODEL_ID, {
+        dtype: 'q8'
+      });
     })().catch((err) => {
       cachedPipelinePromise = null;
       throw err;
@@ -88,18 +111,24 @@ async function getClipPipeline() {
   return cachedPipelinePromise;
 }
 
+export function preloadBrowserClip() {
+  if (isBrowserClipSupported()) {
+    getClipPipeline().catch(() => {});
+  }
+}
+
 export async function classifyImageInBrowser(file) {
   if (!isBrowserClipSupported()) {
     throw new Error('Browser WebAssembly is not available for on-device CLIP classification.');
   }
 
   const started = performance.now();
-  const objectUrl = URL.createObjectURL(file);
+  const imageInput = await downscaleImageForClip(file);
 
   try {
     const classifier = await getClipPipeline();
     const candidateLabels = CATEGORY_DEFS.map((c) => c.prompt);
-    const results = await classifier(objectUrl, candidateLabels);
+    const results = await classifier(imageInput, candidateLabels);
 
     if (!Array.isArray(results) || results.length === 0) {
       throw new Error('Browser CLIP returned empty predictions.');
@@ -161,6 +190,8 @@ export async function classifyImageInBrowser(file) {
       authenticity: null
     };
   } finally {
-    URL.revokeObjectURL(objectUrl);
+    if (typeof imageInput === 'string' && imageInput.startsWith('blob:')) {
+      URL.revokeObjectURL(imageInput);
+    }
   }
 }
