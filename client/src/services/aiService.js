@@ -1,7 +1,9 @@
+import { classifyImageInBrowser, isBrowserClipSupported } from './browserClipClassifier.js';
+
 /**
  * CivicConnect AI Service Integration
  * Communicates with the FastAPI Image Recognition & Namma Seva AI Microservice.
- * Model: Pretrained Zero-Shot CLIP Vision Transformer & Conversational Engine.
+ * Supports automatic failover to Vercel serverless /api/classify and On-Device CLIP ViT-B/32.
  */
 
 const rawAiApiUrl =
@@ -92,14 +94,6 @@ const probeHealthEndpoint = async (baseUrl) => {
 
 export const checkAiHealth = async () => {
   const providers = getAiProviderBaseUrls();
-  if (providers.length === 0) {
-    return {
-      online: false,
-      model_loaded: false,
-      status: 'unconfigured',
-      error: FRIENDLY_OFFLINE_MSG
-    };
-  }
 
   let lastResult = null;
   for (const baseUrl of providers) {
@@ -109,6 +103,24 @@ export const checkAiHealth = async () => {
     }
     console.warn(`AI health probe failed for ${baseUrl}:`, res.error);
     lastResult = res;
+  }
+
+  if (isBrowserClipSupported()) {
+    return {
+      online: true,
+      model_loaded: true,
+      version: '2.2.0-browser',
+      status: 'healthy',
+      engine: 'CLIP-ViT-B/32-Browser-ONNX',
+      confidence_threshold: 0.28,
+      clip_model: {
+        loaded: true,
+        model_name: 'Xenova/clip-vit-base-patch32',
+        status: 'ready'
+      },
+      authenticity_detector: { loaded: false, status: 'unavailable' },
+      error: null
+    };
   }
 
   return {
@@ -256,6 +268,18 @@ export const classifyCivicImage = async (file, { onStageChange } = {}) => {
         statusCode: attempt.statusCode,
         message: attempt.detail || 'Invalid image file. Please upload a valid JPEG, PNG, or WebP photograph.'
       };
+    }
+  }
+
+  // Provider C: Genuine On-Device CLIP ViT-B/32 (WebAssembly/ONNX)
+  if (isBrowserClipSupported()) {
+    try {
+      onStageChange?.('analysing');
+      const browserResult = await classifyImageInBrowser(file);
+      onStageChange?.('completed');
+      return browserResult;
+    } catch (browserErr) {
+      console.warn('Browser CLIP fallback failed:', browserErr.message);
     }
   }
 
