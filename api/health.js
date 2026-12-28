@@ -8,20 +8,21 @@ export default async function handler(req, res) {
 
   const hasHfToken = Boolean(process.env.HF_TOKEN && process.env.HF_TOKEN.trim());
   const aiUrl = process.env.VITE_AI_API_URL || process.env.AI_SERVICE_URL || '';
+  const modelName = process.env.HF_VLM_MODEL || 'Qwen/Qwen3-VL-8B-Instruct';
 
   return res.status(200).json({
     status: hasHfToken || aiUrl ? 'healthy' : 'degraded',
-    version: '2.1.0-vercel',
+    version: '2.2.0-vercel',
     model_loaded: hasHfToken,
     model_available: hasHfToken,
-    model_name: 'openai/clip-vit-base-patch32',
-    engine: 'CLIP-ViT-B/32-ZeroShot (HF Inference)',
+    model_name: modelName,
+    engine: 'HF-Inference-Router-VLM',
     confidence_threshold: 0.28,
     clip_model: {
       loaded: hasHfToken,
-      model_name: 'openai/clip-vit-base-patch32',
+      model_name: modelName,
       status: hasHfToken ? 'ready' : 'unavailable',
-      error: hasHfToken ? null : 'HF_TOKEN is not configured in Vercel environment variables.'
+      error: hasHfToken ? null : 'Automated image classification is currently unavailable.'
     },
     authenticity_detector: {
       loaded: false,
@@ -29,6 +30,6 @@ export default async function handler(req, res) {
       status: 'unavailable',
       error: 'Standalone forensic model requires Python microservice; metadata checks only.'
     },
-    error: hasHfToken ? null : 'HF_TOKEN is not configured in Vercel environment variables.'
+    error: hasHfToken ? null : 'Automated image classification is currently unavailable.'
   });
 }
